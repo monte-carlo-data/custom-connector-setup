@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Build the CI sample connectors on a slim agent base image and check the outcome:
+#   sample_ok       builds; its requirement is importable from the agent's virtualenv
+#   missing_module  fails: imports a driver the slim base doesn't ship (import check)
+#   pin_conflict    fails: pins a package below an agent requirement (pip check)
+#
+# Usage: ci/slim_base/run.sh <base-image>
+# The base must include the snowflake integration and not databricks, e.g. an
+# apollo-agent image built with MCD_INTEGRATIONS=snowflake,postgres.
+set -euo pipefail
+
+BASE_IMAGE="${1:?usage: $0 <base-image>}"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+CASES_DIR="$REPO_ROOT/ci/slim_base"
+LOG_DIR="$(mktemp -d)"
+copied=()
+echo "Build logs: $LOG_DIR"
+
+cleanup() {
+  for dir in ${copied[@]+"${copied[@]}"}; do rm -rf "$dir"; done
+}
+trap cleanup EXIT
+
+# Copies a case into bi_connectors/ (where the generator looks), builds it on
+# BASE_IMAGE, and leaves the build log in $LOG_DIR/<case>.log. Returns the build's exit code.
+build_case() {
+  local name="$1" dest="$REPO_ROOT/bi_connectors/ci_$1"
+  rm -rf "$dest"
+  cp -R "$CASES_DIR/$name" "$dest"
+  copied+=("$dest")
+  python3 "$REPO_ROOT/scripts/generate_agent_image.py" "ci_$name" \
+    --base-image "$BASE_IMAGE" --tag "ci-slim-$name:latest" >"$LOG_DIR/$name.log" 2>&1
+}
+
+fail() {
+  echo "FAIL: $1" >&2
+  [ -n "${2:-}" ] && tail -40 "$LOG_DIR/$2.log" >&2
+  exit 1
+}
+
+echo "== sample_ok: must build"
+build_case sample_ok || fail "sample_ok did not build" sample_ok
+docker run --rm --platform linux/amd64 --entrypoint sh ci-slim-sample_ok:latest \
+  -c '"$APP_HOME/$VENV_DIR/bin/python" -c "import tabulate"' \
+  || fail "tabulate is not importable from the agent virtualenv"
+echo "ok"
+
+echo "== missing_module: must fail on the import check"
+if build_case missing_module; then fail "missing_module built, expected a failure" missing_module; fi
+grep -q "No module named 'databricks'" "$LOG_DIR/missing_module.log" \
+  || fail "missing_module failed, but not on the missing databricks module" missing_module
+echo "ok"
+
+echo "== pin_conflict: must fail on pip check"
+if build_case pin_conflict; then fail "pin_conflict built, expected a failure" pin_conflict; fi
+grep -q "has requirement sortedcontainers" "$LOG_DIR/pin_conflict.log" \
+  || fail "pin_conflict failed, but not on the sortedcontainers conflict" pin_conflict
+echo "ok"
+
+echo "All slim-base connector checks passed."

@@ -40,5 +40,33 @@ class InstallIntoAgentVenvTest(unittest.TestCase):
         self.assertLess(guard, first_install)
 
 
+class DependencyChecksTest(unittest.TestCase):
+    """After the installs, as the agent user: pip check, then an import of each connector.py."""
+
+    def test_checks_run_as_agent_user_after_installs(self):
+        lines = _dockerfile().splitlines()
+        user = lines.index("USER mcdagent")
+        last_install = max(i for i, l in enumerate(lines) if "pip install" in l)
+        pip_check = next(i for i, l in enumerate(lines) if " -m pip check " in l)
+        imports = next(i for i, l in enumerate(lines) if l.startswith("RUN for f in "))
+        self.assertLess(last_install, user)
+        self.assertLess(user, pip_check)
+        self.assertLess(pip_check, imports)
+
+    def test_import_check_covers_every_connector(self):
+        line = next(l for l in _dockerfile().splitlines() if l.startswith("RUN for f in "))
+        for path in (
+            "/opt/custom-connectors/dw_one/connector.py",
+            "/opt/custom-etl-connectors/etl_one/connector.py",
+            "/opt/custom-bi-connectors/bi_one/connector.py",
+        ):
+            self.assertIn(path, line)
+
+    def test_import_check_quotes_paths(self):
+        dockerfile = gen.generate_dockerfile([], "latest", bi_connectors=["my tool"])
+        line = next(l for l in dockerfile.splitlines() if l.startswith("RUN for f in "))
+        self.assertIn("'/opt/custom-bi-connectors/my tool/connector.py'", line)
+
+
 if __name__ == "__main__":
     unittest.main()

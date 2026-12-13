@@ -10,6 +10,7 @@ Usage:
 import argparse
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -346,8 +347,49 @@ def generate_dockerfile(connectors, version, base_image=None, etl_connectors=Non
 
     lines.append("USER mcdagent")
     lines.append("")
+    lines.extend(_dependency_checks(connectors, etl_connectors or [], bi_connectors or []))
 
     return "\n".join(lines)
+
+
+def _dependency_checks(connectors, etl_connectors, bi_connectors):
+    """Dockerfile lines that fail the build when a connector's packages don't fit the base.
+
+    Run as the agent user after every connector is installed:
+    - `pip check`: a connector requirement conflicts with a package the agent pins
+      (pip names both). On a slim base, leaving out the integration that owns the pin
+      is the way out.
+    - An import of each connector.py with the agent's interpreter, loaded the way the
+      agent loads it: catches a module the connector imports but neither its
+      requirements.txt nor the base image provides, such as a driver that a full
+      agent image ships and a slim one does not.
+    """
+    paths = (
+        [f"/opt/custom-connectors/{name}/connector.py" for name in connectors]
+        + [f"/opt/custom-etl-connectors/{name}/connector.py" for name in etl_connectors]
+        + [f"/opt/custom-bi-connectors/{name}/connector.py" for name in bi_connectors]
+    )
+    import_check = (
+        "import importlib.util as u, sys; "
+        "s = u.spec_from_file_location('connector_import_check', sys.argv[1]); "
+        "s.loader.exec_module(u.module_from_spec(s))"
+    )
+    return [
+        "# Fail the build, not the agent at run time, when a connector's packages",
+        "# conflict with the agent's or a module it imports is missing.",
+        f"RUN {AGENT_PYTHON} -m pip check --disable-pip-version-check || {{ echo "
+        '"pip check found a conflict (see above). Usually a connector requirement conflicts with '
+        'a package the agent pins: align the version in the connector requirements.txt, or build '
+        'the base image without the integration that pins it. If it names only agent packages, '
+        'the base image itself is broken." >&2; exit 1; }',
+        f"RUN for f in {' '.join(shlex.quote(p) for p in paths)}; do {AGENT_PYTHON} -c \"{import_check}\" \"$f\" || {{ echo "
+        '"$f does not import with the agent interpreter (see the error above). A '
+        'ModuleNotFoundError means a missing package: add it to that connector requirements.txt '
+        '(a slim base image ships only its selected integrations). Any other error comes from '
+        'work done at import time: move it into a method." '
+        ">&2; exit 1; }; done",
+        "",
+    ]
 
 
 def build_context(tmp_dir, connectors):

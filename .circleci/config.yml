@@ -1,15 +1,40 @@
-# No-op config — this repo uses docker compose for testing, not CircleCI.
-# This file exists to prevent CircleCI from failing on every push.
+# Connector tests in this repo run locally with docker compose against real sources,
+# so CI covers only what needs no credentials: building connector images on a slim
+# agent base image.
 version: 2.1
 
+parameters:
+  apollo_agent_ref:
+    type: string
+    # A release tag (never a branch) of the public apollo-agent repo that supports
+    # MCD_INTEGRATIONS. Stand-in slim base until a slim Generic agent image exists.
+    default: v1.15.9
+
 jobs:
-  noop:
-    docker:
-      - image: cimg/base:current
+  slim-base-connectors:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
     steps:
-      - run: echo "No CI configured for this repo"
+      - checkout
+      - run:
+          name: Unit tests for the generated Dockerfile
+          command: python3 -m unittest discover -s ci -p 'test_*.py' -v
+      - run:
+          name: Build a two-integration slim agent image
+          command: |
+            git clone --depth 1 --branch << pipeline.parameters.apollo_agent_ref >> \
+              https://github.com/monte-carlo-data/apollo-agent.git /tmp/apollo-agent
+            # apollo-agent's generic target has the same layout as the published Generic
+            # agent (agent virtualenv at $APP_HOME/$VENV_DIR, user mcdagent).
+            docker build --platform linux/amd64 --target generic \
+              --build-arg MCD_INTEGRATIONS=snowflake,postgres \
+              -t slim-agent:ci /tmp/apollo-agent
+      - run:
+          name: Build the sample connectors on it
+          command: ci/slim_base/run.sh slim-agent:ci
 
 workflows:
   main:
     jobs:
-      - noop
+      - slim-base-connectors
