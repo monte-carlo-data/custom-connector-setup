@@ -278,7 +278,7 @@ This takes the public `montecarlodata/agent:latest-generic` image as a base and 
 - **Exported templates** (`output/<name>/templates/`) — the passing Jinja templates
 - **Manifest** (`output/<name>/manifest.json`) — capabilities and supported metrics
 - **Connector code** (`connector.py`) — your connection and execution logic
-- **Driver dependencies** (`requirements.txt`, `Dockerfile.extra`) — database drivers and system libraries
+- **Driver dependencies** (`requirements.txt`, `Dockerfile.extra`) — database drivers and system libraries, installed into the agent's own virtualenv so the agent can import them
 
 **Credentials are NOT included in the image.** Your `credentials.json` stays local and is never copied into the image. Production credentials are provided at deploy time via [self-hosted credentials](https://docs.getmontecarlo.com/docs/self-hosted-credentials).
 
@@ -942,7 +942,7 @@ By default, `generate_agent_image.py` pulls the public `montecarlodata/agent` im
 # Clone and build the agent locally
 git clone https://github.com/monte-carlo-data/apollo-agent.git
 cd apollo-agent
-docker build -t local-agent .
+docker build --target generic -t local-agent .
 
 # Use the local build as the base for your custom image
 cd /path/to/custom-connector-setup

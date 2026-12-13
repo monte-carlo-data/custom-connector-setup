@@ -17,6 +17,10 @@ import tempfile
 
 AGENT_TYPE = "generic"
 
+# The agent image's virtualenv interpreter. The agent runs from this venv, so connector
+# packages must be installed and checked with it. Expanded by the shell at build time.
+AGENT_PYTHON = '"$APP_HOME/$VENV_DIR/bin/python"'
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONNECTORS_DIR = os.path.join(REPO_ROOT, "connectors")
 ETL_CONNECTORS_DIR = os.path.join(REPO_ROOT, "etl_connectors")
@@ -296,6 +300,16 @@ def generate_dockerfile(connectors, version, base_image=None, etl_connectors=Non
     # package installation (apt-get, pip) then restore at the end.
     lines.append("USER root")
     lines.append("")
+    # The agent runs from its own virtualenv ($APP_HOME/$VENV_DIR, which does
+    # not see the system site-packages), so connector packages must be
+    # installed with that venv's interpreter: a bare `pip` is the system one
+    # and its packages are invisible to the agent at run time.
+    lines.append(
+        f'RUN test -x {AGENT_PYTHON} || {{ echo "Base image has no agent virtualenv at '
+        f'$APP_HOME/$VENV_DIR; use a montecarlodata/agent generic image or one built '
+        f'from it." >&2; exit 1; }}'
+    )
+    lines.append("")
 
     for name in connectors:
         lines.append(f"# Connector: {name}")
@@ -304,7 +318,7 @@ def generate_dockerfile(connectors, version, base_image=None, etl_connectors=Non
             lines.append(extra_content)
         lines.append(f"COPY custom-connectors/{name}/ /opt/custom-connectors/{name}/")
         lines.append(
-            f"RUN pip install --no-cache-dir -r /opt/custom-connectors/{name}/requirements.txt"
+            f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir -r /opt/custom-connectors/{name}/requirements.txt"
         )
         lines.append("")
 
@@ -315,7 +329,7 @@ def generate_dockerfile(connectors, version, base_image=None, etl_connectors=Non
             lines.append(extra_content)
         lines.append(f"COPY custom-etl-connectors/{name}/ /opt/custom-etl-connectors/{name}/")
         lines.append(
-            f"RUN pip install --no-cache-dir -r /opt/custom-etl-connectors/{name}/requirements.txt"
+            f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir -r /opt/custom-etl-connectors/{name}/requirements.txt"
         )
         lines.append("")
 
@@ -326,7 +340,7 @@ def generate_dockerfile(connectors, version, base_image=None, etl_connectors=Non
             lines.append(extra_content)
         lines.append(f"COPY custom-bi-connectors/{name}/ /opt/custom-bi-connectors/{name}/")
         lines.append(
-            f"RUN pip install --no-cache-dir -r /opt/custom-bi-connectors/{name}/requirements.txt"
+            f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir -r /opt/custom-bi-connectors/{name}/requirements.txt"
         )
         lines.append("")
 
