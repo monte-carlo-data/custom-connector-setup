@@ -68,5 +68,47 @@ class DependencyChecksTest(unittest.TestCase):
         self.assertIn("'/opt/custom-bi-connectors/my tool/connector.py'", line)
 
 
+class AgentVersionConstraintsTest(unittest.TestCase):
+    """A connector requirement must not silently change a package the agent ships."""
+
+    def test_installs_are_constrained_to_the_agent_venv_versions(self):
+        lines = _dockerfile().splitlines()
+        freeze = next(
+            i for i, l in enumerate(lines)
+            if "-m pip list --format=freeze" in l and l.endswith(f"> {gen.AGENT_CONSTRAINTS}")
+        )
+        installs = [i for i, l in enumerate(lines) if "pip install" in l]
+        self.assertLess(freeze, installs[0])
+        for i in installs:
+            self.assertIn(f" -c {gen.AGENT_CONSTRAINTS} -r ", lines[i])
+
+
+class SkipBuildChecksTest(unittest.TestCase):
+    """--skip-build-checks drops the constraints and both checks, and keeps the venv install."""
+
+    def test_skip_leaves_plain_venv_installs_only(self):
+        dockerfile = gen.generate_dockerfile(
+            ["dw_one"], "latest", bi_connectors=["bi_one"], build_checks=False
+        )
+        self.assertNotIn("pip list --format=freeze", dockerfile)
+        self.assertNotIn(" -c ", dockerfile)
+        self.assertNotIn("pip check", dockerfile)
+        self.assertNotIn("RUN for f in ", dockerfile)
+        installs = [l for l in dockerfile.splitlines() if "pip install" in l]
+        self.assertEqual(
+            installs,
+            [
+                'RUN "$APP_HOME/$VENV_DIR/bin/python" -m pip install --no-cache-dir '
+                "-r /opt/custom-connectors/dw_one/requirements.txt",
+                'RUN "$APP_HOME/$VENV_DIR/bin/python" -m pip install --no-cache-dir '
+                "-r /opt/custom-bi-connectors/bi_one/requirements.txt",
+            ],
+        )
+
+    def test_flag_is_off_by_default(self):
+        parser = gen.build_parser()
+        self.assertFalse(parser.parse_args(["bi_one"]).skip_build_checks)
+        self.assertTrue(parser.parse_args(["--skip-build-checks", "bi_one"]).skip_build_checks)
+
 if __name__ == "__main__":
     unittest.main()

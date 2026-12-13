@@ -130,18 +130,25 @@ its own `requirements.txt` or in a selected integration.
   one: an empty `MCD_INTEGRATIONS` fails it. Pick the built-in integrations this agent also serves.
   Then run:
 
+  Clone an agent release tag, not the default branch (`v1.15.9` or later; ask which version they
+  deploy), into a fresh directory:
+
   ```bash
-  git clone --depth 1 https://github.com/monte-carlo-data/apollo-agent.git /tmp/apollo-agent
+  APOLLO_DIR="$(mktemp -d)/apollo-agent"
+  git clone --depth 1 --branch <release tag, e.g. v1.15.9> \
+    https://github.com/monte-carlo-data/apollo-agent.git "$APOLLO_DIR"
   docker build --platform linux/amd64 --target generic \
     --build-arg MCD_INTEGRATIONS=<comma-separated names> \
-    -t slim-agent:local /tmp/apollo-agent
+    -t slim-agent:local "$APOLLO_DIR"
   ```
 
   and pass `--base-image slim-agent:local` in Step 6.
 
-Tell the user that a slim build of the published Generic agent is planned (YET-4032) but not available yet: until then the slim base
-is the agent repository's `generic` target (same layout), fine for building and checking the
-connector image. See README "Build on a slim agent base image".
+Tell the user that a slim build of the published Generic agent is planned but not available yet.
+Until then the slim base is the agent repository's `generic` target (same layout), so an image built
+on it is **for build verification only: do not push or deploy it**. Deploy with the published
+Generic agent. See README "Build on a slim agent base image".
+
 
 ## Step 6: Build the Docker image
 
@@ -163,9 +170,12 @@ Where:
 - Omit names to auto-discover all connectors
 - `--base-image` only when the user chose a slim base in Step 5
 
-The generated Dockerfile installs each connector's requirements into the agent's virtualenv, then
-runs `pip check` and imports each `connector.py` with the agent's interpreter. Either check failing
-fails the build (see Step 7).
+The generated Dockerfile installs each connector's requirements into the agent's virtualenv,
+constrained to the agent's own package versions, then runs `pip check` and imports each
+`connector.py` with the agent's interpreter. Any of these failing fails the build (see Step 7).
+Add `--skip-build-checks` only if the user asks after a failure that the README describes as a
+reason for it (connector top-level code that needs the deploy-time environment, or a base image
+that already fails `pip check`).
 
 ## Step 7: Report results
 
@@ -176,7 +186,10 @@ fails the build (see Step 7).
   - DW: `docker run --rm --entrypoint ls <tag> /opt/custom-connectors/`
   - ETL: `docker run --rm --entrypoint ls <tag> /opt/custom-etl-connectors/`
   - BI: `docker run --rm --entrypoint ls <tag> /opt/custom-bi-connectors/`
-- Push instructions:
+- **If the base was a slim agent image (Step 5):** say the image is for build verification only, do
+  not deploy it, and skip the push instructions and the credentials reminder below. Deploy with
+  the published Generic agent (default base) until a slim Generic agent image is available.
+- Push instructions (published base only):
   ```
   docker tag <tag> <your-registry>/<tag>
   docker push <your-registry>/<tag>
@@ -186,6 +199,10 @@ fails the build (see Step 7).
 **If the build fails**, read the Docker build output and diagnose:
 - Missing base image: user may need to `docker pull` the agent base image
 - pip install failure: check `requirements.txt` for correct package names
+- Install failure with `The user requested (constraint) <package>==<version>`: the connector
+  requires a different version of a package the agent ships. Align the connector's
+  `requirements.txt` with the agent's version; on a slim base, leaving out the integration that
+  ships it also works.
 - `pip check` failure (`<agent package> has requirement X, but you have X <version>`): usually the
   connector pins a version that conflicts with the agent; if the lines name only agent packages,
   the base image itself is broken. Loosen or align the pin in the

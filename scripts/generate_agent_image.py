@@ -22,6 +22,13 @@ AGENT_TYPE = "generic"
 # packages must be installed and checked with it. Expanded by the shell at build time.
 AGENT_PYTHON = '"$APP_HOME/$VENV_DIR/bin/python"'
 
+# The agent venv's package versions, written before the connector installs and passed to
+# them with -c, so a connector requirement cannot silently upgrade or downgrade a package
+# the agent ships: pip fails the install instead. `pip list --format=freeze` (not
+# `pip freeze`) gives name==version even for packages installed from a URL, which pip
+# does not accept as constraints.
+AGENT_CONSTRAINTS = "/tmp/mcd-agent-constraints.txt"
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONNECTORS_DIR = os.path.join(REPO_ROOT, "connectors")
 ETL_CONNECTORS_DIR = os.path.join(REPO_ROOT, "etl_connectors")
@@ -292,8 +299,15 @@ def check_metric_warnings(name):
     return None
 
 
-def generate_dockerfile(connectors, version, base_image=None, etl_connectors=None, bi_connectors=None):
-    """Generate Dockerfile contents for the custom agent image."""
+def generate_dockerfile(
+    connectors, version, base_image=None, etl_connectors=None, bi_connectors=None,
+    build_checks=True,
+):
+    """Generate Dockerfile contents for the custom agent image.
+
+    build_checks=False (--skip-build-checks) leaves out the agent-version constraints on
+    the connector installs, `pip check` and the import check.
+    """
     from_image = base_image or f"montecarlodata/agent:{version}-{AGENT_TYPE}"
     lines = [f"FROM {from_image}", "", "ENV MCD_CUSTOM_CONNECTORS_ENABLED=true", ""]
 
@@ -310,7 +324,22 @@ def generate_dockerfile(connectors, version, base_image=None, etl_connectors=Non
         f'$APP_HOME/$VENV_DIR; use a montecarlodata/agent generic image or one built '
         f'from it." >&2; exit 1; }}'
     )
+    if build_checks:
+        lines.append(
+            f"RUN {AGENT_PYTHON} -m pip list --format=freeze --disable-pip-version-check "
+            f"> {AGENT_CONSTRAINTS}"
+        )
     lines.append("")
+    constraints = f" -c {AGENT_CONSTRAINTS}" if build_checks else ""
+    # On a failed constrained install, say what a "(constraint)" conflict means.
+    install_hint = (
+        ' || { echo "pip install failed (see above). A conflict with a (constraint) means the '
+        "connector requires a different version of a package the agent image ships: align its "
+        "requirements.txt with the agent version, or build the base image without the "
+        'integration that ships it. To install anyway: --skip-build-checks." >&2; exit 1; }'
+        if build_checks
+        else ""
+    )
 
     for name in connectors:
         lines.append(f"# Connector: {name}")
@@ -319,7 +348,7 @@ def generate_dockerfile(connectors, version, base_image=None, etl_connectors=Non
             lines.append(extra_content)
         lines.append(f"COPY custom-connectors/{name}/ /opt/custom-connectors/{name}/")
         lines.append(
-            f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir -r /opt/custom-connectors/{name}/requirements.txt"
+            f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir{constraints} -r /opt/custom-connectors/{name}/requirements.txt{install_hint}"
         )
         lines.append("")
 
@@ -330,7 +359,7 @@ def generate_dockerfile(connectors, version, base_image=None, etl_connectors=Non
             lines.append(extra_content)
         lines.append(f"COPY custom-etl-connectors/{name}/ /opt/custom-etl-connectors/{name}/")
         lines.append(
-            f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir -r /opt/custom-etl-connectors/{name}/requirements.txt"
+            f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir{constraints} -r /opt/custom-etl-connectors/{name}/requirements.txt{install_hint}"
         )
         lines.append("")
 
@@ -341,13 +370,14 @@ def generate_dockerfile(connectors, version, base_image=None, etl_connectors=Non
             lines.append(extra_content)
         lines.append(f"COPY custom-bi-connectors/{name}/ /opt/custom-bi-connectors/{name}/")
         lines.append(
-            f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir -r /opt/custom-bi-connectors/{name}/requirements.txt"
+            f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir{constraints} -r /opt/custom-bi-connectors/{name}/requirements.txt{install_hint}"
         )
         lines.append("")
 
     lines.append("USER mcdagent")
     lines.append("")
-    lines.extend(_dependency_checks(connectors, etl_connectors or [], bi_connectors or []))
+    if build_checks:
+        lines.extend(_dependency_checks(connectors, etl_connectors or [], bi_connectors or []))
 
     return "\n".join(lines)
 
@@ -381,12 +411,13 @@ def _dependency_checks(connectors, etl_connectors, bi_connectors):
         '"pip check found a conflict (see above). Usually a connector requirement conflicts with '
         'a package the agent pins: align the version in the connector requirements.txt, or build '
         'the base image without the integration that pins it. If it names only agent packages, '
-        'the base image itself is broken." >&2; exit 1; }',
+        'the base image itself is broken. To build anyway: --skip-build-checks." >&2; exit 1; }',
         f"RUN for f in {' '.join(shlex.quote(p) for p in paths)}; do {AGENT_PYTHON} -c \"{import_check}\" \"$f\" || {{ echo "
         '"$f does not import with the agent interpreter (see the error above). A '
         'ModuleNotFoundError means a missing package: add it to that connector requirements.txt '
-        '(a slim base image ships only its selected integrations). Any other error comes from '
-        'work done at import time: move it into a method." '
+        '(a slim base image ships only its selected integrations). Any other error is raised by '
+        'the module top-level code. If that code needs the deploy-time environment, build with '
+        '--skip-build-checks." '
         ">&2; exit 1; }; done",
         "",
     ]
@@ -417,7 +448,7 @@ def build_context(tmp_dir, connectors):
         )
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(
         description="Build a custom agent Docker image with connector artifacts"
     )
@@ -452,7 +483,19 @@ def main():
         default="auto",
         help="Build mode: auto (default) detects per connector from manifest; full requires metadata support; hybrid requires custom SQL monitor support only (metadata pushed externally)",
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--skip-build-checks",
+        action="store_true",
+        help="Leave out the build checks: connector installs may then change agent package "
+        "versions, and pip check and the connector import check do not run. Use only when a "
+        "connector's top-level code needs the deploy-time environment, or the base image "
+        "already fails pip check.",
+    )
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
 
     # Determine connectors to include.
     # When names are given, resolve each to its directory. Otherwise auto-discover both.
@@ -582,6 +625,7 @@ def main():
             connectors,
             args.version,
             base_image=args.base_image,
+            build_checks=not args.skip_build_checks,
             etl_connectors=etl_connectors,
             bi_connectors=bi_connectors,
         )

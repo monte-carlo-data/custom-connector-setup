@@ -2,7 +2,7 @@
 # Build the CI sample connectors on a slim agent base image and check the outcome:
 #   sample_ok       builds; its requirement is importable from the agent's virtualenv
 #   missing_module  fails: imports a driver the slim base doesn't ship (import check)
-#   pin_conflict    fails: pins a package below an agent requirement (pip check)
+#   pin_conflict    fails: pins a package the agent ships to another version (constrained install)
 #
 # Usage: ci/slim_base/run.sh <base-image>
 # The base must include the snowflake integration and not databricks, e.g. an
@@ -51,10 +51,10 @@ grep -q "No module named 'databricks'" "$LOG_DIR/missing_module.log" \
   || fail "missing_module failed, but not on the missing databricks module" missing_module
 echo "ok"
 
-echo "== pin_conflict: must fail on pip check"
+echo "== pin_conflict: must fail on the constrained install"
 if build_case pin_conflict; then fail "pin_conflict built, expected a failure" pin_conflict; fi
-grep -q "has requirement sortedcontainers" "$LOG_DIR/pin_conflict.log" \
-  || fail "pin_conflict failed, but not on the sortedcontainers conflict" pin_conflict
+grep -q "The user requested (constraint) sortedcontainers==" "$LOG_DIR/pin_conflict.log" \
+  || fail "pin_conflict failed, but not on the sortedcontainers constraint" pin_conflict
 echo "ok"
 
 echo "All slim-base connector checks passed."

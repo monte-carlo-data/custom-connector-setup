@@ -1,7 +1,8 @@
-"""CI sample: pins a package below what the snowflake integration requires.
+"""CI sample: pins a package the agent image ships to another version.
 
-snowflake-connector-python needs sortedcontainers>=2.4.0, so on a base with
-snowflake the build must fail on `pip check`.
+The connector installs are constrained to the agent venv's versions, so on a
+base with snowflake (which brings sortedcontainers 2.4.0) the build must fail
+on the install instead of downgrading the agent's copy.
 """
 from typing import List
 
