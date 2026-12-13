@@ -762,7 +762,7 @@ custom-connector-setup/
       manifest.json                       # Test results and supported features
       templates/                          # Passing .j2 templates
   ci/slim_base/                           # CI: sample connectors built on a slim agent image (run.sh)
-  ci/test_generate_agent_image.py         # CI: unit tests for the generated Dockerfile (stdlib only)
+  ci/check_generate_agent_image.py        # CI: unit tests for the generated Dockerfile (stdlib only)
   scripts/                                # Provided
     create_connector.py                   # Scaffolding helper (stdlib only)
     generate_agent_image.py               # Builds deployable custom agent Docker image

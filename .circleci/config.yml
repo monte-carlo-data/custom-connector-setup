@@ -19,7 +19,7 @@ jobs:
       - checkout
       - run:
           name: Unit tests for the generated Dockerfile
-          command: python3 -m unittest discover -s ci -p 'test_*.py' -v
+          command: python3 -m unittest discover -s ci -p 'check_*.py' -v
       - run:
           name: Build a two-integration slim agent image
           command: |

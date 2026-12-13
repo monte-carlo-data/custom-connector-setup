@@ -1,6 +1,6 @@
 """Unit tests for the Dockerfile that scripts/generate_agent_image.py generates.
 
-Stdlib only, no Docker: python3 -m unittest discover -s ci -p 'test_*.py'
+Stdlib only, no Docker: python3 -m unittest discover -s ci -p 'check_*.py'
 """
 import os
 import sys
