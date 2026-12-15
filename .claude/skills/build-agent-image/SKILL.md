@@ -115,24 +115,71 @@ Wait for the user to respond before proceeding.
 **If no other exported connectors exist:** Skip this step — the image will contain
 only the connector from `$ARGUMENTS`.
 
-## Step 5: Build the Docker image
+## Step 5: Choose the base image
 
-Build the command from the detected types (Step 1) and the user's selection in Step 4.
+By default the image is built on the published `montecarlodata/agent:latest-generic`, which ships
+every integration's drivers. Ask the user whether to build on a **slim agent base image** instead:
+one with only the integrations they select, built locally first. Explain the trade-off in one
+line: smaller image and fewer scanner findings, but every package the connector imports must be in
+its own `requirements.txt` or in a selected integration.
+
+- **Published image (default):** go to Step 6 without `--base-image`.
+- **An existing local slim image:** ask for its tag and pass it as `--base-image <tag>` in Step 6.
+- **Build a slim image now:** ask which integrations they need (names from
+  `apollo/integrations/integrations.toml` in the agent repository). The agent build needs at least
+  one: an empty `MCD_INTEGRATIONS` fails it. Pick the built-in integrations this agent also serves.
+  Then run:
+
+  Clone an agent release tag, not the default branch (`v1.15.9` or later; ask which version they
+  deploy), into a fresh directory:
+
+  ```bash
+  APOLLO_DIR="$(mktemp -d)/apollo-agent"
+  git clone --depth 1 --branch <release tag, e.g. v1.15.9> \
+    https://github.com/monte-carlo-data/apollo-agent.git "$APOLLO_DIR"
+  docker build --platform linux/amd64 --target generic \
+    --build-arg MCD_INTEGRATIONS=<comma-separated names> \
+    -t slim-agent:local "$APOLLO_DIR"
+  ```
+
+  and pass `--base-image slim-agent:local` in Step 6.
+
+Tell the user that a slim build of the published Generic agent is planned but not available yet.
+Until then the slim base is the agent repository's `generic` target (same layout), so an image built
+on it is **for build verification only: do not push or deploy it**. Deploy with the published
+Generic agent. See README "Build on a slim agent base image".
+
+
+## Step 6: Build the Docker image
+
+Build the command from the detected types (Step 1), the user's selection in Step 4 and the base
+image from Step 5.
 
 All connector names (DW, ETL, and BI) are passed as positional arguments. The script auto-detects each connector's type from its directory.
 
 ```bash
 echo y | python scripts/generate_agent_image.py \
   <name1> <name2> <name3> \
-  --mode <mode>
+  --mode <mode> \
+  [--base-image <slim image tag>]
 ```
 
 Where:
 - All connector names are positional arguments (DW, ETL, and BI mixed freely)
 - `<mode>` is from arguments or defaults to `auto` (applies to DW connectors only)
 - Omit names to auto-discover all connectors
+- `--base-image` only when the user chose a slim base in Step 5
 
-## Step 6: Report results
+The generated Dockerfile installs each connector's requirements into the agent's virtualenv,
+constrained to the versions already in that virtualenv (the agent's, and those earlier connectors
+installed), then runs `pip check` and imports each
+`connector.py` with the agent's interpreter. Any of these failing fails the build (see Step 7).
+Add a relaxing flag only if the user asks after the matching failure, and only that one:
+`--allow-version-changes` (a constraint conflict they have tested with the agent),
+`--skip-pip-check` (the base image itself fails `pip check`), `--skip-import-check`
+(connector top-level code that needs the deploy-time environment).
+
+## Step 7: Report results
 
 **If the build succeeds**, report:
 - The image tag (e.g., `custom-agent:latest-generic`)
@@ -141,7 +188,10 @@ Where:
   - DW: `docker run --rm --entrypoint ls <tag> /opt/custom-connectors/`
   - ETL: `docker run --rm --entrypoint ls <tag> /opt/custom-etl-connectors/`
   - BI: `docker run --rm --entrypoint ls <tag> /opt/custom-bi-connectors/`
-- Push instructions:
+- **If the base was a slim agent image (Step 5):** say the image is for build verification only, do
+  not deploy it, and skip the push instructions and the credentials reminder below. Deploy with
+  the published Generic agent (default base) until a slim Generic agent image is available.
+- Push instructions (published base only):
   ```
   docker tag <tag> <your-registry>/<tag>
   docker push <your-registry>/<tag>
@@ -151,4 +201,25 @@ Where:
 **If the build fails**, read the Docker build output and diagnose:
 - Missing base image: user may need to `docker pull` the agent base image
 - pip install failure: check `requirements.txt` for correct package names
+- Install failure with `The user requested (constraint) <package>==<version>`: the connector
+  requires a different version of a package already in the agent virtualenv (shipped by the agent
+  or installed by an earlier connector). Align the connector's `requirements.txt` with that
+  version; if the agent ships the package, leaving out the integration that ships it (slim base)
+  also works.
+- `pip check` failure (`<agent package> has requirement X, but you have X <version>`): usually the
+  connector pins a version that conflicts with the agent. Loosen or align the pin in the
+  connector's `requirements.txt`; on a slim base, leaving out the integration that owns the pin
+  also works. If the lines name only agent packages: with `--allow-version-changes`, a connector
+  install may have changed an agent package (align that connector's `requirements.txt` with the
+  version the agent needs); without it, or if no connector did, the base image itself is broken
+  (`--skip-pip-check`).
+- Import check failure (`<path>/connector.py does not import with the agent interpreter`, after a
+  `ModuleNotFoundError`): the connector imports a package that is neither in its
+  `requirements.txt` nor in the base image. Usual cause on a slim base: the connector relied on a
+  driver the full image ships (or `pycarlo`). Add the package to the connector's `requirements.txt`.
+  The check runs the module's top-level code at build time, without the runtime environment: an
+  error other than `ModuleNotFoundError` (e.g. `KeyError` reading an env var at import) means the
+  connector does work at import time; move it into a method.
+- "Base image has no agent virtualenv": `--base-image` points at an image that is not a
+  Monte Carlo agent image (or one built from it).
 - Missing artifacts: re-run the export step

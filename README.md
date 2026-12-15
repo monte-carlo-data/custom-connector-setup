@@ -278,7 +278,25 @@ This takes the public `montecarlodata/agent:latest-generic` image as a base and 
 - **Exported templates** (`output/<name>/templates/`) — the passing Jinja templates
 - **Manifest** (`output/<name>/manifest.json`) — capabilities and supported metrics
 - **Connector code** (`connector.py`) — your connection and execution logic
-- **Driver dependencies** (`requirements.txt`, `Dockerfile.extra`) — database drivers and system libraries
+- **Driver dependencies** (`requirements.txt`, `Dockerfile.extra`) — database drivers and system libraries, installed into the agent's own virtualenv so the agent can import them
+
+The build checks that each connector fits the agent it is layered on, and fails instead of shipping an image that breaks at run time:
+
+- **Package versions are fixed**: each connector's requirements are installed with the versions already in the agent's virtualenv as constraints, so a connector cannot silently upgrade or downgrade a package the agent ships or an earlier connector installed. A connector that needs a different version fails the install, and pip names the package (`The user requested (constraint) ...`). Align the version in the connector's `requirements.txt` or, on a [slim base image](#build-on-a-slim-agent-base-image), leave out the integration that ships it.
+- **`pip check`**: after the installs, any broken requirement between installed packages fails the build. pip names both packages.
+- **Import check**: each `connector.py` is imported with the agent's interpreter, the way the agent loads it. A module the connector imports but neither its `requirements.txt` nor the base image provides fails here. List every package the connector imports in its `requirements.txt`, even one today's full agent image happens to ship, such as `pycarlo`. The import runs the module's top-level code, so keep work such as opening connections inside methods.
+
+Python packages go in `requirements.txt`, not `Dockerfile.extra`: a bare `pip install` there uses the system interpreter, which the agent does not run from, and `Dockerfile.extra` runs outside the version constraints.
+
+Each check has its own opt-out, for one case each; the other checks still run. The build summary lists any you used. Test the image before you deploy it.
+
+| Flag | Leaves out | Use only when |
+| ---- | ---------- | ------------- |
+| `--allow-version-changes` | The version constraints | You have tested the agent with the version the connector needs |
+| `--skip-pip-check` | `pip check` | The base image itself already fails `pip check` |
+| `--skip-import-check` | The import check | The connector's top-level code needs the deploy-time environment (an environment variable or a mounted file) |
+
+Connector names may contain only letters, digits, `_`, `-` and `.`, and may not start with `-` or `.`.
 
 **Credentials are NOT included in the image.** Your `credentials.json` stays local and is never copied into the image. Production credentials are provided at deploy time via [self-hosted credentials](https://docs.getmontecarlo.com/docs/self-hosted-credentials).
 
@@ -292,7 +310,9 @@ The generic agent is an egress-only agent that works across all supported platfo
 | `--version`          | `latest`                         | Agent base image version             |
 | `--docker-platform`  | `linux/amd64`                    | Docker platform for the image        |
 | `--tag`              | `custom-agent:{version}-generic` | Output image tag                     |
+| `--base-image`       | `montecarlodata/agent:{version}-generic` | Base agent image, e.g. a [slim base image](#build-on-a-slim-agent-base-image) built locally |
 | `--mode`             | `auto`                           | `auto`, `full`, or `hybrid` — DW connectors only |
+| `--allow-version-changes`, `--skip-pip-check`, `--skip-import-check` | off | Relax one [build check](#11-build-a-deployable-agent-image) each |
 
 Include specific connectors:
 
@@ -755,6 +775,8 @@ custom-connector-setup/
     <your-database>/
       manifest.json                       # Test results and supported features
       templates/                          # Passing .j2 templates
+  ci/slim_base/                           # CI: sample connectors built on a slim agent image (run.sh)
+  ci/check_generate_agent_image.py        # CI: unit tests for the generated Dockerfile (stdlib only)
   scripts/                                # Provided
     create_connector.py                   # Scaffolding helper (stdlib only)
     generate_agent_image.py               # Builds deployable custom agent Docker image
@@ -934,6 +956,39 @@ CONNECTOR=<name> docker compose run --rm test -m functional
 
 ## Advanced Usage
 
+### Build on a slim agent base image
+
+The published `montecarlodata/agent:<version>-generic` image ships the drivers for every integration Monte Carlo supports. A slim agent image ships only the integrations you select. It is smaller, has fewer packages for your scanners to report, and leaves fewer agent pins for a connector's requirements to conflict with.
+
+You build the slim agent image first, then build the custom connector image on top of it with `--base-image`. The generator cannot slim the published image: packages removed in a later layer stay in the image.
+
+1. Build the slim agent image from the agent's public repository, with the integrations you need. The build installs only those integrations' locked packages and fails if they are incomplete. The integration names and options are in the agent repository's `docs/custom-images.md`.
+
+   Use an agent release tag, not the default branch (`v1.15.9` is the first release with `MCD_INTEGRATIONS`):
+
+   ```bash
+   git clone --depth 1 --branch v1.15.9 https://github.com/monte-carlo-data/apollo-agent.git
+   docker build --platform linux/amd64 --target generic \
+     --build-arg MCD_INTEGRATIONS=snowflake,postgres \
+     -t slim-agent:local apollo-agent
+   ```
+
+2. Build the custom connector image on it. `--base-image` uses the local image as is, without pulling from a registry:
+
+   ```bash
+   python scripts/generate_agent_image.py --base-image slim-agent:local my_connector
+   ```
+
+   The [build checks](#11-build-a-deployable-agent-image) matter most here. A connector that relied on a driver the full image ships fails the import check: add that package to the connector's `requirements.txt`, or select the integration that provides it. A version conflict with an agent package goes away if you leave out the integration that ships it.
+
+> **Note:** The published `-generic` image is the Generic agent, built from its own repository. A slim Generic agent image is planned and will be the supported slim base. Until it is available, the steps above use the agent repository's `generic` target. It has the same layout: the agent's virtualenv at `$APP_HOME/$VENV_DIR`, user `mcdagent`. That makes it suitable for building and checking a connector image on a slim base. Deploy with the published Generic agent until a slim Generic image is available.
+
+CI runs this flow on every change. It builds a two-integration slim image (`snowflake,postgres`) and then the sample connectors in `ci/slim_base/`: one must build, and two must fail, one on a missing module and one on a version conflict with an agent package. To run it locally, against a slim image that includes `snowflake` and not `databricks`:
+
+```bash
+ci/slim_base/run.sh slim-agent:local
+```
+
 ### Testing with a local agent build
 
 By default, `generate_agent_image.py` pulls the public `montecarlodata/agent` image from DockerHub as the base. If you need to test against a local or unreleased version of the agent, you can build the [apollo-agent](https://github.com/monte-carlo-data/apollo-agent) image locally and use `--base-image` to point at it:
@@ -942,7 +997,7 @@ By default, `generate_agent_image.py` pulls the public `montecarlodata/agent` im
 # Clone and build the agent locally
 git clone https://github.com/monte-carlo-data/apollo-agent.git
 cd apollo-agent
-docker build -t local-agent .
+docker build --target generic -t local-agent .
 
 # Use the local build as the base for your custom image
 cd /path/to/custom-connector-setup

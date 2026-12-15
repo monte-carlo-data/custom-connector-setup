@@ -24,6 +24,10 @@ docker compose build
 
 The `Dockerfile.extra` contents are automatically included in the agent image built by `generate_agent_image.py`.
 
+## Agent image build checks
+
+`generate_agent_image.py` installs each connector's `requirements.txt` into the agent's virtualenv, constrained to the versions already there (a connector that needs a different version of an agent package fails the install), then fails the build if `pip check` finds a broken requirement or if a `connector.py` does not import with the agent's interpreter. Each check has its own opt-out (`--allow-version-changes`, `--skip-pip-check`, `--skip-import-check`); see README section 11 for when to use each. List every package a connector imports in its `requirements.txt`: a slim agent base image (`--base-image`, see README "Build on a slim agent base image") ships only its selected integrations' drivers.
+
 ## Quick Reference: Test Commands
 
 ```bash

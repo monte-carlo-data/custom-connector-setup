@@ -1,0 +1,5 @@
+{
+  "connection_type": "custom-bi-connector-ci-pin-conflict",
+  "connection_name": "ci_pin_conflict",
+  "asset_class": "bi"
+}

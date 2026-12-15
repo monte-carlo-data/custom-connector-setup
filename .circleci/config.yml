@@ -1,15 +1,54 @@
-# No-op config — this repo uses docker compose for testing, not CircleCI.
-# This file exists to prevent CircleCI from failing on every push.
+# Connector tests in this repo run locally with docker compose against real sources,
+# so CI covers only what needs no credentials: building connector images on a slim
+# agent base image.
 version: 2.1
 
+parameters:
+  apollo_agent_sha:
+    type: string
+    # Commit of apollo-agent release v1.15.9 (the first with MCD_INTEGRATIONS), pinned by SHA
+    # because tags can move. Stand-in slim base until a slim Generic agent image exists.
+    default: 4e8d9fcd617070650424075d14634dd7ca99f2aa
+  # The release's own version and build number, as its published image prints them
+  # (`docker run --rm --entrypoint python montecarlodata/agent:1.15.9-cloudrun
+  # apollo/agent/settings.py` prints `1.15.9,4339`). Move all three together: later releases
+  # reject a slim build without them.
+  apollo_agent_code_version:
+    type: string
+    default: "1.15.9"
+  apollo_agent_build_number:
+    type: string
+    default: "4339"
+
 jobs:
-  noop:
-    docker:
-      - image: cimg/base:current
+  slim-base-connectors:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
     steps:
-      - run: echo "No CI configured for this repo"
+      - checkout
+      - run:
+          name: Unit tests for the generated Dockerfile
+          command: python3 -m unittest discover -s ci -p 'check_*.py' -v
+      - run:
+          name: Build a two-integration slim agent image
+          command: |
+            git init -q /tmp/apollo-agent
+            git -C /tmp/apollo-agent fetch -q --depth 1 \
+              https://github.com/monte-carlo-data/apollo-agent.git << pipeline.parameters.apollo_agent_sha >>
+            git -C /tmp/apollo-agent checkout -q FETCH_HEAD
+            # apollo-agent's generic target has the same layout as the published Generic
+            # agent (agent virtualenv at $APP_HOME/$VENV_DIR, user mcdagent).
+            docker build --platform linux/amd64 --target generic \
+              --build-arg MCD_INTEGRATIONS=snowflake,postgres \
+              --build-arg code_version=<< pipeline.parameters.apollo_agent_code_version >> \
+              --build-arg build_number=<< pipeline.parameters.apollo_agent_build_number >> \
+              -t slim-agent:ci /tmp/apollo-agent
+      - run:
+          name: Build the sample connectors on it
+          command: ci/slim_base/run.sh slim-agent:ci
 
 workflows:
   main:
     jobs:
-      - noop
+      - slim-base-connectors

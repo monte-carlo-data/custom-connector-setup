@@ -1,0 +1,5 @@
+{
+  "connection_type": "custom-bi-connector-ci-sample-ok",
+  "connection_name": "ci_sample_ok",
+  "asset_class": "bi"
+}

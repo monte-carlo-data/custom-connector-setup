@@ -1,0 +1,1 @@
+# Intentionally empty: relies on the base image for databricks-sql-connector.

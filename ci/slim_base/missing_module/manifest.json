@@ -1,0 +1,5 @@
+{
+  "connection_type": "custom-bi-connector-ci-missing-module",
+  "connection_name": "ci_missing_module",
+  "asset_class": "bi"
+}
