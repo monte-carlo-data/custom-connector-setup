@@ -145,11 +145,11 @@ class MainWiringTest(unittest.TestCase):
     """Drive main() with each flag, without Docker: the docker build call is replaced by one
     that captures the generated Dockerfile."""
 
-    def _run_main(self, *flags):
+    def _run_main(self, *flags, name="bi_one"):
         with tempfile.TemporaryDirectory() as root:
             for family in ("connectors", "etl_connectors", "bi_connectors"):
                 os.makedirs(os.path.join(root, family))
-            bi_dir = os.path.join(root, "bi_connectors", "bi_one")
+            bi_dir = os.path.join(root, "bi_connectors", name)
             os.makedirs(bi_dir)
             for filename, content in (
                 ("connector.py", "class Connector:\n    pass\n"),
@@ -172,7 +172,7 @@ class MainWiringTest(unittest.TestCase):
                 ETL_CONNECTORS_DIR=os.path.join(root, "etl_connectors"),
                 BI_CONNECTORS_DIR=os.path.join(root, "bi_connectors"),
             ), mock.patch.object(gen.subprocess, "run", fake_run), mock.patch.object(
-                sys, "argv", ["generate_agent_image.py", "bi_one", "--base-image", "base:test", *flags]
+                sys, "argv", ["generate_agent_image.py", name, "--base-image", "base:test", *flags]
             ), contextlib.redirect_stdout(out):
                 gen.main()
             return captured["dockerfile"], out.getvalue()
@@ -224,6 +224,11 @@ class MainWiringTest(unittest.TestCase):
         with mock.patch.object(gen, "CONNECTOR_NAME_PATTERN", gen.re.compile("x")), \
                 self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self._run_main()
+
+    def test_name_must_match_in_full(self):
+        # "bi one" starts with a valid prefix: re.match or re.search would accept it.
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self._run_main(name="bi one")
 
 
 if __name__ == "__main__":

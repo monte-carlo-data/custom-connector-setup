@@ -207,10 +207,12 @@ Add a relaxing flag only if the user asks after the matching failure, and only t
   version; if the agent ships the package, leaving out the integration that ships it (slim base)
   also works.
 - `pip check` failure (`<agent package> has requirement X, but you have X <version>`): usually the
-  connector pins a version that conflicts with the agent; if the lines name only agent packages,
-  the base image itself is broken. Loosen or align the pin in the
+  connector pins a version that conflicts with the agent. Loosen or align the pin in the
   connector's `requirements.txt`; on a slim base, leaving out the integration that owns the pin
-  also works.
+  also works. If the lines name only agent packages: with `--allow-version-changes`, a connector
+  install may have changed an agent package (align that connector's `requirements.txt` with the
+  version the agent needs); without it, or if no connector did, the base image itself is broken
+  (`--skip-pip-check`).
 - Import check failure (`<path>/connector.py does not import with the agent interpreter`, after a
   `ModuleNotFoundError`): the connector imports a package that is neither in its
   `requirements.txt` nor in the base image. Usual cause on a slim base: the connector relied on a
