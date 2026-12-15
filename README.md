@@ -296,7 +296,7 @@ Each check has its own opt-out, for one case each; the other checks still run. T
 | `--skip-pip-check` | `pip check` | The base image itself already fails `pip check` |
 | `--skip-import-check` | The import check | The connector's top-level code needs the deploy-time environment (an environment variable or a mounted file) |
 
-Connector names may contain only letters, digits, `_`, `-` and `.`.
+Connector names may contain only letters, digits, `_`, `-` and `.`, and may not start with `-` or `.`.
 
 **Credentials are NOT included in the image.** Your `credentials.json` stays local and is never copied into the image. Production credentials are provided at deploy time via [self-hosted credentials](https://docs.getmontecarlo.com/docs/self-hosted-credentials).
 

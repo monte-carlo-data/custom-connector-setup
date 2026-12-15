@@ -25,7 +25,7 @@ AGENT_PYTHON = '"$APP_HOME/$VENV_DIR/bin/python"'
 
 # Connector names become paths in Dockerfile COPY and RUN lines, so they are limited to
 # characters that need no quoting there.
-CONNECTOR_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+CONNECTOR_NAME_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")  # used with fullmatch
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONNECTORS_DIR = os.path.join(REPO_ROOT, "connectors")
@@ -347,7 +347,8 @@ def generate_dockerfile(
     lines.append("")
     lines.extend(
         _dependency_checks(
-            connectors, etl_connectors or [], bi_connectors or [], pip_check, import_check
+            connectors, etl_connectors or [], bi_connectors or [], pip_check, import_check,
+            constrain_versions,
         )
     )
 
@@ -387,7 +388,9 @@ def _install_line(requirements, constrain_versions):
     )
 
 
-def _dependency_checks(connectors, etl_connectors, bi_connectors, pip_check, import_check):
+def _dependency_checks(
+    connectors, etl_connectors, bi_connectors, pip_check, import_check, constrain_versions=True
+):
     """Dockerfile lines that fail the build when a connector's packages don't fit the base.
 
     Run as the agent user after every connector is installed:
@@ -408,13 +411,23 @@ def _dependency_checks(connectors, etl_connectors, bi_connectors, pip_check, imp
         "s = u.spec_from_file_location('connector_import_check', sys.argv[1]); "
         "s.loader.exec_module(u.module_from_spec(s))"
     )
+    if constrain_versions:
+        agent_only = "the base image itself is broken: --skip-pip-check."
+    else:
+        # With --allow-version-changes a connector install may have moved an agent package,
+        # so a report naming only agent packages does not mean the base is broken.
+        agent_only = (
+            "a connector install may have changed an agent package (--allow-version-changes): "
+            "align that connector requirements.txt with the version the agent needs; if none "
+            "did, the base image itself is broken: --skip-pip-check."
+        )
     lines = []
     if pip_check:
         lines.append(
         f"RUN {AGENT_PYTHON} -m pip check --disable-pip-version-check || {{ echo "
         '"pip check found a broken requirement (see above). If it names a connector package, '
         'align the versions in that connector requirements.txt. If it names only agent packages, '
-        'the base image itself is broken: --skip-pip-check." >&2; exit 1; }'
+        f'{agent_only}" >&2; exit 1; }}'
         )
     if import_check:
         lines.append(
@@ -560,12 +573,13 @@ def main():
 
     invalid = [
         n for n in connectors + etl_connectors + bi_connectors
-        if not CONNECTOR_NAME_PATTERN.match(n)
+        if not CONNECTOR_NAME_PATTERN.fullmatch(n)
     ]
     if invalid:
         print(
             f"Error: invalid connector name(s): {', '.join(invalid)}. Use letters, digits, "
-            "'_', '-' and '.' only (the name becomes a path in the image).",
+            "'_', '-' and '.' only, not starting with '-' or '.' (the name becomes a path in "
+            "the image).",
             file=sys.stderr,
         )
         sys.exit(1)

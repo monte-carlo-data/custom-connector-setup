@@ -171,7 +171,8 @@ Where:
 - `--base-image` only when the user chose a slim base in Step 5
 
 The generated Dockerfile installs each connector's requirements into the agent's virtualenv,
-constrained to the agent's own package versions, then runs `pip check` and imports each
+constrained to the versions already in that virtualenv (the agent's, and those earlier connectors
+installed), then runs `pip check` and imports each
 `connector.py` with the agent's interpreter. Any of these failing fails the build (see Step 7).
 Add a relaxing flag only if the user asks after the matching failure, and only that one:
 `--allow-version-changes` (a constraint conflict they have tested with the agent),
@@ -201,9 +202,10 @@ Add a relaxing flag only if the user asks after the matching failure, and only t
 - Missing base image: user may need to `docker pull` the agent base image
 - pip install failure: check `requirements.txt` for correct package names
 - Install failure with `The user requested (constraint) <package>==<version>`: the connector
-  requires a different version of a package the agent ships. Align the connector's
-  `requirements.txt` with the agent's version; on a slim base, leaving out the integration that
-  ships it also works.
+  requires a different version of a package already in the agent virtualenv (shipped by the agent
+  or installed by an earlier connector). Align the connector's `requirements.txt` with that
+  version; if the agent ships the package, leaving out the integration that ships it (slim base)
+  also works.
 - `pip check` failure (`<agent package> has requirement X, but you have X <version>`): usually the
   connector pins a version that conflicts with the agent; if the lines name only agent packages,
   the base image itself is broken. Loosen or align the pin in the

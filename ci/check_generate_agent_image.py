@@ -2,9 +2,14 @@
 
 Stdlib only, no Docker: python3 -m unittest discover -s ci -p 'check_*.py'
 """
+import contextlib
+import io
+import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 
@@ -62,9 +67,9 @@ class DependencyChecksTest(unittest.TestCase):
 
     def test_connector_names_need_no_quoting(self):
         for ok in ("postgres", "my_tool", "tool-2", "v1.2"):
-            self.assertTrue(gen.CONNECTOR_NAME_PATTERN.match(ok), ok)
-        for bad in ("my tool", "a;b", "$(x)", "../x", "", "-x"):
-            self.assertFalse(gen.CONNECTOR_NAME_PATTERN.match(bad), bad)
+            self.assertTrue(gen.CONNECTOR_NAME_PATTERN.fullmatch(ok), ok)
+        for bad in ("my tool", "a;b", "$(x)", "../x", "", "-x", ".x", "a\n"):
+            self.assertFalse(gen.CONNECTOR_NAME_PATTERN.fullmatch(bad), repr(bad))
 
 class AgentVersionConstraintsTest(unittest.TestCase):
     """A connector requirement must not silently change a package already in the agent venv."""
@@ -134,6 +139,92 @@ class RelaxedChecksTest(unittest.TestCase):
             ["--allow-version-changes", "--skip-pip-check", "--skip-import-check", "bi_one"]
         )
         self.assertTrue(args.allow_version_changes and args.skip_pip_check and args.skip_import_check)
+
+
+class MainWiringTest(unittest.TestCase):
+    """Drive main() with each flag, without Docker: the docker build call is replaced by one
+    that captures the generated Dockerfile."""
+
+    def _run_main(self, *flags):
+        with tempfile.TemporaryDirectory() as root:
+            for family in ("connectors", "etl_connectors", "bi_connectors"):
+                os.makedirs(os.path.join(root, family))
+            bi_dir = os.path.join(root, "bi_connectors", "bi_one")
+            os.makedirs(bi_dir)
+            for filename, content in (
+                ("connector.py", "class Connector:\n    pass\n"),
+                ("requirements.txt", ""),
+                ("manifest.json", json.dumps({"connection_type": "custom-bi-connector-test"})),
+            ):
+                with open(os.path.join(bi_dir, filename), "w") as f:
+                    f.write(content)
+            captured = {}
+
+            def fake_run(cmd, cwd=None, check=False):
+                with open(os.path.join(cwd, "Dockerfile")) as f:
+                    captured["dockerfile"] = f.read()
+                return mock.Mock(returncode=0)
+
+            out = io.StringIO()
+            with mock.patch.multiple(
+                gen,
+                CONNECTORS_DIR=os.path.join(root, "connectors"),
+                ETL_CONNECTORS_DIR=os.path.join(root, "etl_connectors"),
+                BI_CONNECTORS_DIR=os.path.join(root, "bi_connectors"),
+            ), mock.patch.object(gen.subprocess, "run", fake_run), mock.patch.object(
+                sys, "argv", ["generate_agent_image.py", "bi_one", "--base-image", "base:test", *flags]
+            ), contextlib.redirect_stdout(out):
+                gen.main()
+            return captured["dockerfile"], out.getvalue()
+
+    def _has_constraints(self, dockerfile):
+        return " -c /tmp/mcd-constraints.txt " in dockerfile
+
+    def _has_pip_check(self, dockerfile):
+        return " -m pip check " in dockerfile
+
+    def _has_import_check(self, dockerfile):
+        return "\nRUN for f in " in dockerfile
+
+    def test_no_flags_keeps_every_check(self):
+        dockerfile, out = self._run_main()
+        self.assertTrue(self._has_constraints(dockerfile))
+        self.assertTrue(self._has_pip_check(dockerfile))
+        self.assertTrue(self._has_import_check(dockerfile))
+        self.assertNotIn("Build checks relaxed", out)
+
+    def test_allow_version_changes(self):
+        dockerfile, out = self._run_main("--allow-version-changes")
+        self.assertFalse(self._has_constraints(dockerfile))
+        self.assertTrue(self._has_pip_check(dockerfile))
+        self.assertTrue(self._has_import_check(dockerfile))
+        self.assertIn("(--allow-version-changes): align that connector", dockerfile)
+        self.assertIn("Build checks relaxed: agent package versions may change.", out)
+
+    def test_skip_pip_check(self):
+        dockerfile, out = self._run_main("--skip-pip-check")
+        self.assertTrue(self._has_constraints(dockerfile))
+        self.assertFalse(self._has_pip_check(dockerfile))
+        self.assertTrue(self._has_import_check(dockerfile))
+        self.assertIn("Build checks relaxed: pip check skipped.", out)
+
+    def test_skip_import_check(self):
+        dockerfile, out = self._run_main("--skip-import-check")
+        self.assertTrue(self._has_constraints(dockerfile))
+        self.assertTrue(self._has_pip_check(dockerfile))
+        self.assertFalse(self._has_import_check(dockerfile))
+        self.assertIn("Build checks relaxed: connector import check skipped.", out)
+
+    def test_constraint_hint_only_on_a_constraint_conflict(self):
+        dockerfile, _ = self._run_main()
+        line = next(l for l in dockerfile.splitlines() if "pip install" in l)
+        self.assertIn('grep -q "(constraint)" /tmp/mcd-pip-install.log && echo "A conflict', line)
+
+    def test_invalid_name_is_rejected(self):
+        with mock.patch.object(gen, "CONNECTOR_NAME_PATTERN", gen.re.compile("x")), \
+                self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self._run_main()
+
 
 if __name__ == "__main__":
     unittest.main()
