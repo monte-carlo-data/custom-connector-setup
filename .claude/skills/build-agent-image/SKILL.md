@@ -173,9 +173,10 @@ Where:
 The generated Dockerfile installs each connector's requirements into the agent's virtualenv,
 constrained to the agent's own package versions, then runs `pip check` and imports each
 `connector.py` with the agent's interpreter. Any of these failing fails the build (see Step 7).
-Add `--skip-build-checks` only if the user asks after a failure that the README describes as a
-reason for it (connector top-level code that needs the deploy-time environment, or a base image
-that already fails `pip check`).
+Add a relaxing flag only if the user asks after the matching failure, and only that one:
+`--allow-version-changes` (a constraint conflict they have tested with the agent),
+`--skip-pip-check` (the base image itself fails `pip check`), `--skip-import-check`
+(connector top-level code that needs the deploy-time environment).
 
 ## Step 7: Report results
 

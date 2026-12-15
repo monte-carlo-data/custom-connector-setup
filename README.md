@@ -282,13 +282,21 @@ This takes the public `montecarlodata/agent:latest-generic` image as a base and 
 
 The build checks that each connector fits the agent it is layered on, and fails instead of shipping an image that breaks at run time:
 
-- **Agent package versions are fixed**: connector requirements are installed with the agent's own package versions as constraints, so a connector cannot silently upgrade or downgrade a package the agent ships. A connector that needs a different version fails the install, and pip names the package (`The user requested (constraint) ...`). Align the version in the connector's `requirements.txt` or, on a [slim base image](#build-on-a-slim-agent-base-image), leave out the integration that ships it.
+- **Package versions are fixed**: each connector's requirements are installed with the versions already in the agent's virtualenv as constraints, so a connector cannot silently upgrade or downgrade a package the agent ships or an earlier connector installed. A connector that needs a different version fails the install, and pip names the package (`The user requested (constraint) ...`). Align the version in the connector's `requirements.txt` or, on a [slim base image](#build-on-a-slim-agent-base-image), leave out the integration that ships it.
 - **`pip check`**: after the installs, any broken requirement between installed packages fails the build. pip names both packages.
 - **Import check**: each `connector.py` is imported with the agent's interpreter, the way the agent loads it. A module the connector imports but neither its `requirements.txt` nor the base image provides fails here. List every package the connector imports in its `requirements.txt`, even one today's full agent image happens to ship, such as `pycarlo`. The import runs the module's top-level code, so keep work such as opening connections inside methods.
 
-Python packages go in `requirements.txt`, not `Dockerfile.extra`: a bare `pip install` there uses the system interpreter, which the agent does not run from.
+Python packages go in `requirements.txt`, not `Dockerfile.extra`: a bare `pip install` there uses the system interpreter, which the agent does not run from, and `Dockerfile.extra` runs outside the version constraints.
 
-`--skip-build-checks` leaves out all three: connector installs can then change agent package versions, and nothing checks the result. Use it only when a connector's top-level code needs the deploy-time environment (an environment variable or a mounted file), or when the base image already fails `pip check`, and test the image before you deploy it.
+Each check has its own opt-out, for one case each; the other checks still run. The build summary lists any you used. Test the image before you deploy it.
+
+| Flag | Leaves out | Use only when |
+| ---- | ---------- | ------------- |
+| `--allow-version-changes` | The version constraints | You have tested the agent with the version the connector needs |
+| `--skip-pip-check` | `pip check` | The base image itself already fails `pip check` |
+| `--skip-import-check` | The import check | The connector's top-level code needs the deploy-time environment (an environment variable or a mounted file) |
+
+Connector names may contain only letters, digits, `_`, `-` and `.`.
 
 **Credentials are NOT included in the image.** Your `credentials.json` stays local and is never copied into the image. Production credentials are provided at deploy time via [self-hosted credentials](https://docs.getmontecarlo.com/docs/self-hosted-credentials).
 
@@ -304,7 +312,7 @@ The generic agent is an egress-only agent that works across all supported platfo
 | `--tag`              | `custom-agent:{version}-generic` | Output image tag                     |
 | `--base-image`       | `montecarlodata/agent:{version}-generic` | Base agent image, e.g. a [slim base image](#build-on-a-slim-agent-base-image) built locally |
 | `--mode`             | `auto`                           | `auto`, `full`, or `hybrid` — DW connectors only |
-| `--skip-build-checks` | off                             | Leave out the [build checks](#11-build-a-deployable-agent-image) |
+| `--allow-version-changes`, `--skip-pip-check`, `--skip-import-check` | off | Relax one [build check](#11-build-a-deployable-agent-image) each |
 
 Include specific connectors:
 

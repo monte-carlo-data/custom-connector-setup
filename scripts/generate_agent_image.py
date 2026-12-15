@@ -10,6 +10,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -22,12 +23,9 @@ AGENT_TYPE = "generic"
 # packages must be installed and checked with it. Expanded by the shell at build time.
 AGENT_PYTHON = '"$APP_HOME/$VENV_DIR/bin/python"'
 
-# The agent venv's package versions, written before the connector installs and passed to
-# them with -c, so a connector requirement cannot silently upgrade or downgrade a package
-# the agent ships: pip fails the install instead. `pip list --format=freeze` (not
-# `pip freeze`) gives name==version even for packages installed from a URL, which pip
-# does not accept as constraints.
-AGENT_CONSTRAINTS = "/tmp/mcd-agent-constraints.txt"
+# Connector names become paths in Dockerfile COPY and RUN lines, so they are limited to
+# characters that need no quoting there.
+CONNECTOR_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONNECTORS_DIR = os.path.join(REPO_ROOT, "connectors")
@@ -301,12 +299,14 @@ def check_metric_warnings(name):
 
 def generate_dockerfile(
     connectors, version, base_image=None, etl_connectors=None, bi_connectors=None,
-    build_checks=True,
+    constrain_versions=True, pip_check=True, import_check=True,
 ):
     """Generate Dockerfile contents for the custom agent image.
 
-    build_checks=False (--skip-build-checks) leaves out the agent-version constraints on
-    the connector installs, `pip check` and the import check.
+    constrain_versions=False (--allow-version-changes): connector installs may change the
+    version of a package already in the agent venv.
+    pip_check=False (--skip-pip-check), import_check=False (--skip-import-check): leave out
+    that check.
     """
     from_image = base_image or f"montecarlodata/agent:{version}-{AGENT_TYPE}"
     lines = [f"FROM {from_image}", "", "ENV MCD_CUSTOM_CONNECTORS_ENABLED=true", ""]
@@ -324,71 +324,74 @@ def generate_dockerfile(
         f'$APP_HOME/$VENV_DIR; use a montecarlodata/agent generic image or one built '
         f'from it." >&2; exit 1; }}'
     )
-    if build_checks:
-        lines.append(
-            f"RUN {AGENT_PYTHON} -m pip list --format=freeze --disable-pip-version-check "
-            f"> {AGENT_CONSTRAINTS}"
-        )
     lines.append("")
-    constraints = f" -c {AGENT_CONSTRAINTS}" if build_checks else ""
-    # On a failed constrained install, say what a "(constraint)" conflict means.
-    install_hint = (
-        ' || { echo "pip install failed (see above). A conflict with a (constraint) means the '
-        "connector requires a different version of a package the agent image ships: align its "
-        "requirements.txt with the agent version, or build the base image without the "
-        'integration that ships it. To install anyway: --skip-build-checks." >&2; exit 1; }'
-        if build_checks
-        else ""
+
+    families = (
+        ("Connector", CONNECTORS_DIR, "custom-connectors", connectors),
+        ("ETL Connector", ETL_CONNECTORS_DIR, "custom-etl-connectors", etl_connectors or []),
+        ("BI Connector", BI_CONNECTORS_DIR, "custom-bi-connectors", bi_connectors or []),
     )
-
-    for name in connectors:
-        lines.append(f"# Connector: {name}")
-        extra_content = read_dockerfile_extra(CONNECTORS_DIR, name)
-        if extra_content:
-            lines.append(extra_content)
-        lines.append(f"COPY custom-connectors/{name}/ /opt/custom-connectors/{name}/")
-        lines.append(
-            f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir{constraints} -r /opt/custom-connectors/{name}/requirements.txt{install_hint}"
-        )
-        lines.append("")
-
-    for name in (etl_connectors or []):
-        lines.append(f"# ETL Connector: {name}")
-        extra_content = read_dockerfile_extra(ETL_CONNECTORS_DIR, name)
-        if extra_content:
-            lines.append(extra_content)
-        lines.append(f"COPY custom-etl-connectors/{name}/ /opt/custom-etl-connectors/{name}/")
-        lines.append(
-            f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir{constraints} -r /opt/custom-etl-connectors/{name}/requirements.txt{install_hint}"
-        )
-        lines.append("")
-
-    for name in (bi_connectors or []):
-        lines.append(f"# BI Connector: {name}")
-        extra_content = read_dockerfile_extra(BI_CONNECTORS_DIR, name)
-        if extra_content:
-            lines.append(extra_content)
-        lines.append(f"COPY custom-bi-connectors/{name}/ /opt/custom-bi-connectors/{name}/")
-        lines.append(
-            f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir{constraints} -r /opt/custom-bi-connectors/{name}/requirements.txt{install_hint}"
-        )
-        lines.append("")
+    for label, source_dir, dest_dir, names in families:
+        for name in names:
+            lines.append(f"# {label}: {name}")
+            extra_content = read_dockerfile_extra(source_dir, name)
+            if extra_content:
+                lines.append(extra_content)
+            lines.append(f"COPY {dest_dir}/{name}/ /opt/{dest_dir}/{name}/")
+            lines.append(
+                _install_line(f"/opt/{dest_dir}/{name}/requirements.txt", constrain_versions)
+            )
+            lines.append("")
 
     lines.append("USER mcdagent")
     lines.append("")
-    if build_checks:
-        lines.extend(_dependency_checks(connectors, etl_connectors or [], bi_connectors or []))
+    lines.extend(
+        _dependency_checks(
+            connectors, etl_connectors or [], bi_connectors or [], pip_check, import_check
+        )
+    )
 
     return "\n".join(lines)
 
 
-def _dependency_checks(connectors, etl_connectors, bi_connectors):
+def _install_line(requirements, constrain_versions):
+    """The RUN line that installs one connector's requirements into the agent venv.
+
+    Constrained (the default): the venv's current package versions are written with
+    `pip list --format=freeze` (name==version even for packages installed from a URL,
+    which pip does not accept as constraints) and passed to the install with -c. A
+    connector requirement then cannot silently change the version of a package the agent
+    ships or an earlier connector installed: pip fails the install and names the package.
+    The snapshot is taken per connector, inside the same RUN, so it never stays in the
+    image. Dockerfile.extra runs before it and is not constrained.
+    """
+    if not constrain_versions:
+        return f"RUN {AGENT_PYTHON} -m pip install --no-cache-dir -r {requirements}"
+    constraints = "/tmp/mcd-constraints.txt"
+    log = "/tmp/mcd-pip-install.log"
+    hint = (
+        "A conflict with a (constraint) means this connector requires a different version "
+        "of a package already in the agent virtualenv (shipped by the agent or installed by "
+        "an earlier connector): align its requirements.txt, or build the base image without "
+        "the integration that ships it. To accept the version change: "
+        "--allow-version-changes."
+    )
+    return (
+        f"RUN {AGENT_PYTHON} -m pip list --format=freeze --disable-pip-version-check "
+        f"> {constraints} || exit 1; "
+        f"rc=0; {AGENT_PYTHON} -m pip install --no-cache-dir -c {constraints} -r {requirements} "
+        f"> {log} 2>&1 || rc=$?; cat {log}; rm -f {constraints}; "
+        f'if [ "$rc" -ne 0 ]; then grep -q "(constraint)" {log} && echo "{hint}" >&2; '
+        f'rm -f {log}; exit "$rc"; fi; rm -f {log}'
+    )
+
+
+def _dependency_checks(connectors, etl_connectors, bi_connectors, pip_check, import_check):
     """Dockerfile lines that fail the build when a connector's packages don't fit the base.
 
     Run as the agent user after every connector is installed:
-    - `pip check`: a connector requirement conflicts with a package the agent pins
-      (pip names both). On a slim base, leaving out the integration that owns the pin
-      is the way out.
+    - `pip check`: a broken requirement between installed packages (pip names both),
+      for example one the version constraints could not express, or a broken base.
     - An import of each connector.py with the agent's interpreter, loaded the way the
       agent loads it: catches a module the connector imports but neither its
       requirements.txt nor the base image provides, such as a driver that a full
@@ -399,28 +402,36 @@ def _dependency_checks(connectors, etl_connectors, bi_connectors):
         + [f"/opt/custom-etl-connectors/{name}/connector.py" for name in etl_connectors]
         + [f"/opt/custom-bi-connectors/{name}/connector.py" for name in bi_connectors]
     )
-    import_check = (
+    import_program = (
         "import importlib.util as u, sys; "
         "s = u.spec_from_file_location('connector_import_check', sys.argv[1]); "
         "s.loader.exec_module(u.module_from_spec(s))"
     )
-    return [
-        "# Fail the build, not the agent at run time, when a connector's packages",
-        "# conflict with the agent's or a module it imports is missing.",
+    lines = []
+    if pip_check:
+        lines.append(
         f"RUN {AGENT_PYTHON} -m pip check --disable-pip-version-check || {{ echo "
         '"pip check found a conflict (see above). Usually a connector requirement conflicts with '
         'a package the agent pins: align the version in the connector requirements.txt, or build '
         'the base image without the integration that pins it. If it names only agent packages, '
-        'the base image itself is broken. To build anyway: --skip-build-checks." >&2; exit 1; }',
-        f"RUN for f in {' '.join(shlex.quote(p) for p in paths)}; do {AGENT_PYTHON} -c \"{import_check}\" \"$f\" || {{ echo "
+        'the base image itself is broken: --skip-pip-check." >&2; exit 1; }'
+        )
+    if import_check:
+        lines.append(
+        f"RUN for f in {' '.join(shlex.quote(p) for p in paths)}; do {AGENT_PYTHON} -c \"{import_program}\" \"$f\" || {{ echo "
         '"$f does not import with the agent interpreter (see the error above). A '
         'ModuleNotFoundError means a missing package: add it to that connector requirements.txt '
         '(a slim base image ships only its selected integrations). Any other error is raised by '
-        'the module top-level code. If that code needs the deploy-time environment, build with '
-        '--skip-build-checks." '
-        ">&2; exit 1; }; done",
-        "",
-    ]
+        'the module top-level code. If that code needs the deploy-time environment: '
+        '--skip-import-check." '
+        ">&2; exit 1; }; done"
+        )
+    if lines:
+        lines = [
+            "# Fail the build, not the agent at run time, when a connector's packages",
+            "# conflict with the agent's or a module it imports is missing.",
+        ] + lines + [""]
+    return lines
 
 
 def build_context(tmp_dir, connectors):
@@ -484,12 +495,24 @@ def build_parser():
         help="Build mode: auto (default) detects per connector from manifest; full requires metadata support; hybrid requires custom SQL monitor support only (metadata pushed externally)",
     )
     parser.add_argument(
-        "--skip-build-checks",
+        "--allow-version-changes",
         action="store_true",
-        help="Leave out the build checks: connector installs may then change agent package "
-        "versions, and pip check and the connector import check do not run. Use only when a "
-        "connector's top-level code needs the deploy-time environment, or the base image "
+        help="Let connector installs change the version of a package already in the agent "
+        "virtualenv. Off by default: such a change fails the install. Use it only for a version "
+        "change you have tested with the agent.",
+    )
+    parser.add_argument(
+        "--skip-pip-check",
+        action="store_true",
+        help="Leave out `pip check` after the installs. Use only when the base image itself "
         "already fails pip check.",
+    )
+    parser.add_argument(
+        "--skip-import-check",
+        action="store_true",
+        help="Leave out the import of each connector.py at build time. Use only when its "
+        "top-level code needs the deploy-time environment (an environment variable or a "
+        "mounted file).",
     )
     return parser
 
@@ -531,6 +554,18 @@ def main():
         print(
             "\n  CONNECTOR=<name> docker compose run --rm test --export   # DW connectors only\n"
             "  python scripts/create_connector.py <name> [--etl | --bi]\n",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    invalid = [
+        n for n in connectors + etl_connectors + bi_connectors
+        if not CONNECTOR_NAME_PATTERN.match(n)
+    ]
+    if invalid:
+        print(
+            f"Error: invalid connector name(s): {', '.join(invalid)}. Use letters, digits, "
+            "'_', '-' and '.' only (the name becomes a path in the image).",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -625,7 +660,9 @@ def main():
             connectors,
             args.version,
             base_image=args.base_image,
-            build_checks=not args.skip_build_checks,
+            constrain_versions=not args.allow_version_changes,
+            pip_check=not args.skip_pip_check,
+            import_check=not args.skip_import_check,
             etl_connectors=etl_connectors,
             bi_connectors=bi_connectors,
         )
@@ -654,6 +691,15 @@ def main():
         print(f"Building image '{tag}' with connectors: {', '.join(all_connector_names)}")
         print(f"Base image: {base_image}")
         print(f"Docker platform: {args.docker_platform}")
+        relaxed = [
+            text for flag, text in (
+                (args.allow_version_changes, "agent package versions may change"),
+                (args.skip_pip_check, "pip check skipped"),
+                (args.skip_import_check, "connector import check skipped"),
+            ) if flag
+        ]
+        if relaxed:
+            print(f"Build checks relaxed: {'; '.join(relaxed)}. Test the image before you deploy it.")
         for name in connectors:
             mode = connector_modes[name]
             mode_label = "hybrid (metadata pushed externally)" if mode == "hybrid" else "full"
