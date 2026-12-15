@@ -372,8 +372,9 @@ def _install_line(requirements, constrain_versions):
     hint = (
         "A conflict with a (constraint) means this connector requires a different version "
         "of a package already in the agent virtualenv (shipped by the agent or installed by "
-        "an earlier connector): align its requirements.txt, or build the base image without "
-        "the integration that ships it. To accept the version change: "
+        "an earlier connector): align its requirements.txt with that version (if the agent "
+        "ships the package, building the base image without the integration that ships it "
+        "also works). To accept the version change: "
         "--allow-version-changes."
     )
     return (
@@ -411,9 +412,8 @@ def _dependency_checks(connectors, etl_connectors, bi_connectors, pip_check, imp
     if pip_check:
         lines.append(
         f"RUN {AGENT_PYTHON} -m pip check --disable-pip-version-check || {{ echo "
-        '"pip check found a conflict (see above). Usually a connector requirement conflicts with '
-        'a package the agent pins: align the version in the connector requirements.txt, or build '
-        'the base image without the integration that pins it. If it names only agent packages, '
+        '"pip check found a broken requirement (see above). If it names a connector package, '
+        'align the versions in that connector requirements.txt. If it names only agent packages, '
         'the base image itself is broken: --skip-pip-check." >&2; exit 1; }'
         )
     if import_check:
