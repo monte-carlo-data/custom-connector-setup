@@ -139,6 +139,10 @@ Edit `etl_connectors/<name>/connector.py`. Implement all methods:
 
 Initialize the vendor API client using `self.credentials`. Store the client on `self` for use by other methods.
 
+Required: the agent calls it every time it opens the connector, and a connector without it
+fails with `'Connector' object has no attribute 'setup_connection'`. If the vendor needs no
+client, keep it as a no-op (`pass`).
+
 ```python
 def setup_connection(self):
     self.client = VendorClient(api_key=self.credentials["api_key"])
@@ -147,6 +151,9 @@ def setup_connection(self):
 ### `close_connection(self)`
 
 Clean up any API sessions or connections.
+
+Required: the agent calls it when it is done with the connector. Keep it as a no-op (`pass`)
+if there is nothing to clean up.
 
 ### `fetch_metadata(self, limit: int, offset: int) -> list[dict]`
 
