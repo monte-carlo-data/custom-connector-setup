@@ -124,7 +124,11 @@ line: smaller image and fewer scanner findings, but every package the connector 
 its own `requirements.txt` or in a selected integration.
 
 - **Published image (default):** go to Step 6 without `--base-image`.
-- **An existing local slim image:** ask for its tag and pass it as `--base-image <tag>` in Step 6.
+- **An existing local slim image:** ask for its tag and how it was built, and pass it as
+  `--base-image <tag>` in Step 6. Only an image from the Generic agent's
+  `scripts/build_slim_generic.sh` (hermes-agent) is deployable. One built from apollo-agent's
+  `generic` target (earlier versions of this repository's instructions) is for build verification
+  only: say so, and offer to build a slim Generic agent image instead.
 - **Build a slim image now:** ask which integrations they need, which cloud the agent runs on
   (`aws`, `gcp`, `azure` or `none`) and which Generic agent release they deploy (`0.6.7` or later).
   The integration names, clouds and how to find the release's build number are in the Generic
@@ -144,7 +148,8 @@ its own `requirements.txt` or in a selected integration.
 
   and pass `--base-image slim-agent:<version>` in Step 6.
 
-An image built on a slim Generic agent image is deployable like one built on the published image.
+An image built on a slim Generic agent image (from `build_slim_generic.sh`) is deployable like one
+built on the published image.
 Tell the user it serves only the integrations and the cloud the slim image was built with, and that
 adding an integration or upgrading means rebuilding both images. See README "Build on a slim agent
 base image".
@@ -190,7 +195,9 @@ Add a relaxing flag only if the user asks after the matching failure, and only t
   - ETL: `docker run --rm --entrypoint ls <tag> /opt/custom-etl-connectors/`
   - BI: `docker run --rm --entrypoint ls <tag> /opt/custom-bi-connectors/`
 - **If the base was a slim agent image (Step 5):** remind the user that the image serves only the
-  integrations and cloud of that slim image.
+  integrations and cloud of that slim image. If the slim image was built from apollo-agent's
+  `generic` target, say the image is for build verification only, do not deploy it, and skip the
+  push instructions below.
 - Push instructions:
   ```
   docker tag <tag> <your-registry>/<tag>
