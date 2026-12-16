@@ -125,29 +125,29 @@ its own `requirements.txt` or in a selected integration.
 
 - **Published image (default):** go to Step 6 without `--base-image`.
 - **An existing local slim image:** ask for its tag and pass it as `--base-image <tag>` in Step 6.
-- **Build a slim image now:** ask which integrations they need (names from
-  `apollo/integrations/integrations.toml` in the agent repository). The agent build needs at least
-  one: an empty `MCD_INTEGRATIONS` fails it. Pick the built-in integrations this agent also serves.
-  Then run:
-
-  Clone an agent release tag, not the default branch (`v1.15.9` or later; ask which version they
-  deploy), into a fresh directory:
+- **Build a slim image now:** ask which integrations they need, which cloud the agent runs on
+  (`aws`, `gcp`, `azure` or `none`) and which Generic agent release they deploy (`0.6.7` or later).
+  The integration names, clouds and how to find the release's build number are in the Generic
+  agent repository's `docs/slim-generic-agent.md`
+  (https://github.com/monte-carlo-data/hermes-agent/blob/main/docs/slim-generic-agent.md). The
+  build needs the release's build number: ask the user for it, or follow that document to read it
+  from the published image. Pick the built-in integrations this agent also serves. Then clone the
+  release tag, not the default branch, into a fresh directory and run the repository's script:
 
   ```bash
-  APOLLO_DIR="$(mktemp -d)/apollo-agent"
-  git clone --depth 1 --branch <release tag, e.g. v1.15.9> \
-    https://github.com/monte-carlo-data/apollo-agent.git "$APOLLO_DIR"
-  docker build --platform linux/amd64 --target generic \
-    --build-arg MCD_INTEGRATIONS=<comma-separated names> \
-    -t slim-agent:local "$APOLLO_DIR"
+  HERMES_DIR="$(mktemp -d)/hermes-agent"
+  git clone --depth 1 --branch v<version> \
+    https://github.com/monte-carlo-data/hermes-agent.git "$HERMES_DIR"
+  "$HERMES_DIR/scripts/build_slim_generic.sh" --integrations <comma-separated names> \
+    --cloud <aws|gcp|azure|none> --build-number <build_number> --tag slim-agent:<version>
   ```
 
-  and pass `--base-image slim-agent:local` in Step 6.
+  and pass `--base-image slim-agent:<version>` in Step 6.
 
-Tell the user that a slim build of the published Generic agent is planned but not available yet.
-Until then the slim base is the agent repository's `generic` target (same layout), so an image built
-on it is **for build verification only: do not push or deploy it**. Deploy with the published
-Generic agent. See README "Build on a slim agent base image".
+An image built on a slim Generic agent image is deployable like one built on the published image.
+Tell the user it serves only the integrations and the cloud the slim image was built with, and that
+adding an integration or upgrading means rebuilding both images. See README "Build on a slim agent
+base image".
 
 
 ## Step 6: Build the Docker image
@@ -161,14 +161,15 @@ All connector names (DW, ETL, and BI) are passed as positional arguments. The sc
 echo y | python scripts/generate_agent_image.py \
   <name1> <name2> <name3> \
   --mode <mode> \
-  [--base-image <slim image tag>]
+  [--base-image <slim image tag> --tag <output tag>]
 ```
 
 Where:
 - All connector names are positional arguments (DW, ETL, and BI mixed freely)
 - `<mode>` is from arguments or defaults to `auto` (applies to DW connectors only)
 - Omit names to auto-discover all connectors
-- `--base-image` only when the user chose a slim base in Step 5
+- `--base-image` only when the user chose a slim base in Step 5; then also pass `--tag`
+  (e.g. `custom-agent:<version>-slim`), since the default tag is `custom-agent:latest-generic`
 
 The generated Dockerfile installs each connector's requirements into the agent's virtualenv,
 constrained to the versions already in that virtualenv (the agent's, and those earlier connectors
@@ -188,10 +189,9 @@ Add a relaxing flag only if the user asks after the matching failure, and only t
   - DW: `docker run --rm --entrypoint ls <tag> /opt/custom-connectors/`
   - ETL: `docker run --rm --entrypoint ls <tag> /opt/custom-etl-connectors/`
   - BI: `docker run --rm --entrypoint ls <tag> /opt/custom-bi-connectors/`
-- **If the base was a slim agent image (Step 5):** say the image is for build verification only, do
-  not deploy it, and skip the push instructions and the credentials reminder below. Deploy with
-  the published Generic agent (default base) until a slim Generic agent image is available.
-- Push instructions (published base only):
+- **If the base was a slim agent image (Step 5):** remind the user that the image serves only the
+  integrations and cloud of that slim image.
+- Push instructions:
   ```
   docker tag <tag> <your-registry>/<tag>
   docker push <your-registry>/<tag>
