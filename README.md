@@ -769,7 +769,7 @@ custom-connector-setup/
       Dockerfile.extra                    # System dependencies (optional)
   bi_connectors/
     _base/                                # Provided — do not edit
-      connector.py                        # Single-method Connector base (fetch_metadata only)
+      connector.py                        # Connector template (copied into new connectors)
       validators.py                       # Cross-field validation for returned dicts
     <your-bi-tool>/                       # Created by you
       connector.py                        # Your implementation (implements the base contract standalone)
