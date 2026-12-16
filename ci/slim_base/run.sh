@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the CI sample connectors on a slim agent base image and check the outcome:
-#   sample_ok       builds; its requirement is importable from the agent's virtualenv
+#   sample_ok       builds, and runs through the agent's own BI client (setup_connection,
+#                   fetch_metadata, close_connection) with its requirement from the agent's virtualenv
 #   missing_module  fails: imports a driver the slim base doesn't ship (import check)
 #   pin_conflict    fails: pins a package the agent ships to another version (constrained install)
 #
@@ -40,9 +41,27 @@ fail() {
 
 echo "== sample_ok: must build"
 build_case sample_ok || fail "sample_ok did not build" sample_ok
+echo "ok"
+
+echo "== sample_ok: must run through the agent's own BI client"
+# The agent's CustomBiProxyClient, with the agent's interpreter: loads connector.py, constructs
+# it, calls setup_connection(), then fetch_metadata(). close_connection() is called directly
+# because the client's close() logs and swallows a failure there.
+read -r -d '' lifecycle_check <<'PY' || true
+from apollo.integrations.custom_bi.custom_bi_proxy_client import CustomBiProxyClient
+
+client = CustomBiProxyClient(
+    credentials={"connect_args": {"api_key": "fake-token"}},
+    connector_dir="/opt/custom-bi-connectors/ci_sample_ok",
+)
+assets = client.fetch_bi_metadata(limit=1)["all_results"]
+assert assets, "fetch_bi_metadata returned no assets"
+client.wrapped_client.close_connection()
+print("lifecycle ok:", assets)
+PY
 docker run --rm --platform linux/amd64 --entrypoint sh ci-slim-sample_ok:latest \
-  -c '"$APP_HOME/$VENV_DIR/bin/python" -c "import tabulate"' \
-  || fail "tabulate is not importable from the agent virtualenv"
+  -c '"$APP_HOME/$VENV_DIR/bin/python" -c "$1"' sh "$lifecycle_check" \
+  || fail "sample_ok does not run through the agent's CustomBiProxyClient"
 echo "ok"
 
 echo "== missing_module: must fail on the import check"

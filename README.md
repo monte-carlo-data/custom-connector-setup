@@ -428,13 +428,13 @@ ETL connectors monitor pipeline orchestration tools (Coalesce, Talend, Control-M
 
 ```python
 class Connector:
-    def setup_connection(self): ...          # optional — initialize API client using self.credentials
-    def close_connection(self): ...          # optional — clean up sessions
+    def setup_connection(self): ...          # required — initialize API client using self.credentials
+    def close_connection(self): ...          # required — clean up sessions
     def fetch_metadata(self, limit, offset) -> list[dict]: ...                            # required
     def fetch_run_details(self, run_ids?, window_start?, window_end?, limit, offset) -> list[dict]: ...    # required
 ```
 
-The agent sets `self.credentials` (a dict from `credentials.json`'s `connect_args`) as an attribute before calling any methods — no `__init__` needed. `setup_connection` and `close_connection` are lifecycle hooks for managing API clients or sessions. The two required methods do all the work:
+The agent sets `self.credentials` (a dict from `credentials.json`'s `connect_args`) as an attribute before calling any methods — no `__init__` needed. All four methods are required: the agent calls `setup_connection` when it opens the connector and `close_connection` when it is done. Without `setup_connection` the connector fails on the agent with `'Connector' object has no attribute 'setup_connection'`; without `close_connection` the agent logs an error each time it closes the connector. If your vendor needs no client or cleanup, keep them as no-ops (`pass`), as the scaffold has them. The two fetch methods do all the work:
 
 - `fetch_metadata(limit, offset)` — returns dicts describing jobs/tasks (pipelines, workflows, DAGs). Each dict must have `job_source_id` and `name`. This is structural metadata only — no run history. `limit` and `offset` support pagination.
 - `fetch_run_details(run_ids?, window_start?, window_end?, limit, offset)` — returns dicts with status, timing, errors, and task-level details. Each dict must have `job_source_id`, `run_source_id`, `status`, and `event_time`. Operates in two modes:
@@ -681,10 +681,16 @@ The scaffolded `connector.py` is a standalone class — implement its stubs in p
 
 ```python
 class Connector:
-    def setup_connection(self): ...          # optional — initialize API client using self.credentials
-    def close_connection(self): ...          # optional — clean up sessions
+    def setup_connection(self): ...          # required — initialize API client using self.credentials
+    def close_connection(self): ...          # required — clean up sessions
     def fetch_metadata(self, limit, offset) -> list[dict]: ...   # required — the only fetch method
 ```
+
+All three methods are required: the agent calls `setup_connection` when it opens the connector and
+`close_connection` when it is done. Without `setup_connection` the connector fails on the agent with
+`'Connector' object has no attribute 'setup_connection'`; without `close_connection` the agent logs an
+error each time it closes the connector. If your vendor needs no client or cleanup, keep them as
+no-ops (`pass`), as the scaffold has them.
 
 Connector code must not import `bi_connectors._base` — only the connector's own directory is baked
 into the agent image, so a `_base` import fails at runtime with `No module named 'bi_connectors'`.
@@ -763,7 +769,7 @@ custom-connector-setup/
       Dockerfile.extra                    # System dependencies (optional)
   bi_connectors/
     _base/                                # Provided — do not edit
-      connector.py                        # Single-method Connector base (fetch_metadata only)
+      connector.py                        # Connector template (copied into new connectors)
       validators.py                       # Cross-field validation for returned dicts
     <your-bi-tool>/                       # Created by you
       connector.py                        # Your implementation (implements the base contract standalone)

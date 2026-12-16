@@ -43,8 +43,10 @@ class Connector:
     def setup_connection(self) -> None:
         """Initialize your vendor API client or connection.
 
-        Called once before any fetch methods. Use ``self.credentials`` to
-        access values from your ``credentials.json`` connect_args.
+        Required: the agent calls it once before any fetch methods, on every
+        connector. Keep it (as a no-op) even if your vendor needs no client.
+        Use ``self.credentials`` to access values from your
+        ``credentials.json`` connect_args.
 
         Examples:
             REST API:  self.client = SomeClient(api_key=self.credentials["api_key"])
@@ -58,8 +60,9 @@ class Connector:
     def close_connection(self) -> None:
         """Clean up resources when the connector session ends.
 
-        Called after all fetch methods have completed. Override to close
-        API clients, HTTP sessions, connections, etc.
+        Required: the agent calls it after all fetch methods have completed.
+        Keep it (as a no-op) even if there is nothing to clean up. Use it to
+        close API clients, HTTP sessions, connections, etc.
 
         Examples:
             REST API:  self.session.close()
