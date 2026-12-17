@@ -13,8 +13,8 @@ parameters:
   # The release's own version and build number, as its published image prints them
   # (`docker run --rm --platform linux/amd64 --entrypoint python
   # montecarlodata/agent:0.6.8-generic hermes/agent/settings.py` prints `0.6.8,888`).
-  # Move all three together: the build script refuses a version that does not match the
-  # release tag at the pinned commit.
+  # Move all three together. The job fails if the version's tag is not at the pinned commit;
+  # nothing checks the build number against the release, so read it as above.
   hermes_agent_version:
     type: string
     default: "0.6.8"
