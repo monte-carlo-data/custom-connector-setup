@@ -964,50 +964,50 @@ CONNECTOR=<name> docker compose run --rm test -m functional
 
 ### Build on a slim agent base image
 
-The published `montecarlodata/agent:<version>-generic` image ships the drivers for every integration Monte Carlo supports. A slim agent image ships only the integrations you select. It is smaller, has fewer packages for your scanners to report, and leaves fewer agent pins for a connector's requirements to conflict with.
+The published `montecarlodata/agent:<version>-generic` image is the Generic agent with the drivers of every integration Monte Carlo supports. A slim Generic agent image ships only the integrations you select and the cloud SDKs of the one cloud it runs on. It is smaller, has fewer packages for your scanners to report, and leaves fewer agent pins for a connector's requirements to conflict with. You build it yourself; Monte Carlo does not publish slim images. Every slim image still serves custom connectors.
 
-You build the slim agent image first, then build the custom connector image on top of it with `--base-image`. The generator cannot slim the published image: packages removed in a later layer stay in the image.
+You build the slim Generic agent image first, then build the custom connector image on top of it with `--base-image`. The generator cannot slim the published image: packages removed in a later layer stay in the image.
 
-1. Build the slim agent image from the agent's public repository, with the integrations you need. The build installs only those integrations' locked packages and fails if they are incomplete. The integration names and options are in the agent repository's `docs/custom-images.md`.
-
-   Use an agent release tag, not the default branch (`v1.15.9` is the first release with `MCD_INTEGRATIONS`):
+1. Build the slim Generic agent image with the Generic agent repository's script, from a checkout of the release you deploy. The integration names, the `--cloud` values and how to find a release's build number are in [Building a slim Generic agent image](https://github.com/monte-carlo-data/hermes-agent/blob/main/docs/slim-generic-agent.md):
 
    ```bash
-   git clone --depth 1 --branch v1.15.9 https://github.com/monte-carlo-data/apollo-agent.git
-   docker build --platform linux/amd64 --target generic \
-     --build-arg MCD_INTEGRATIONS=snowflake,postgres \
-     -t slim-agent:local apollo-agent
+   git clone --depth 1 --branch v<version> https://github.com/monte-carlo-data/hermes-agent.git ../hermes-agent
+   ../hermes-agent/scripts/build_slim_generic.sh --integrations snowflake,postgres --cloud aws \
+     --build-number <build_number> --tag slim-agent:<version>
    ```
 
-2. Build the custom connector image on it. `--base-image` uses the local image as is, without pulling from a registry:
+   Run it from this repository's root; the clone goes next to it, not inside it. `<version>` is the Generic agent release without the `v` (the version in the published `montecarlodata/agent:<version>-generic` tag, `0.6.7` or later), and `<build_number>` is that release's build number. The script refuses to build without the build number, and the image must report the right one: with a wrong one, Monte Carlo treats the agent as a different release.
+
+2. Build the custom connector image on it. `--base-image` uses the local image as is, without pulling from a registry, and `--version` is not used for the base. Name the output with `--tag`, since the default is `custom-agent:latest-generic`:
 
    ```bash
-   python scripts/generate_agent_image.py --base-image slim-agent:local my_connector
+   python scripts/generate_agent_image.py my_connector \
+     --base-image slim-agent:<version> --tag custom-agent:<version>-slim
    ```
 
    The [build checks](#11-build-a-deployable-agent-image) matter most here. A connector that relied on a driver the full image ships fails the import check: add that package to the connector's `requirements.txt`, or select the integration that provides it. A version conflict with an agent package goes away if you leave out the integration that ships it.
 
-> **Note:** The published `-generic` image is the Generic agent, built from its own repository. A slim Generic agent image is planned and will be the supported slim base. Until it is available, the steps above use the agent repository's `generic` target. It has the same layout: the agent's virtualenv at `$APP_HOME/$VENV_DIR`, user `mcdagent`. That makes it suitable for building and checking a connector image on a slim base. Deploy with the published Generic agent until a slim Generic image is available.
+3. Push the image to your registry and deploy it as you would the published Generic agent (see [step 12](#12-deploy-register-and-connect)). The slim image's limits carry over: it refuses connections of integrations it was built without, and credentials or storage of another cloud. To add an integration or move to a new release, rebuild both images.
 
-CI runs this flow on every change. It builds a two-integration slim image (`snowflake,postgres`) and then the sample connectors in `ci/slim_base/`: one must build, and two must fail, one on a missing module and one on a version conflict with an agent package. To run it locally, against a slim image that includes `snowflake` and not `databricks`:
+`--base-image` accepts any image built from the Generic agent: the published image, a slim Generic agent image, or a local build (see [Testing with a local agent build](#testing-with-a-local-agent-build)). The generated Dockerfile checks that the base has the agent's virtualenv at `$APP_HOME/$VENV_DIR` and fails with `Base image has no agent virtualenv` otherwise; it installs the connectors' packages into that virtualenv and switches back to the agent's user, `mcdagent`. An image built from the agent library's `generic` target (apollo-agent, used by CI below and by earlier versions of this README) passes that check but is not the Generic agent: use it to build and check connector images, not to deploy. Rebuild such a base with the Generic agent's script (step 1) before you deploy.
+
+CI runs the connector side of this flow on every change. It builds a two-integration slim agent image (`snowflake,postgres`) from the agent library repository ([apollo-agent](https://github.com/monte-carlo-data/apollo-agent)), whose `generic` target has the same virtualenv layout and user, and then the sample connectors in `ci/slim_base/`: one must build and run through the agent's BI client, and two must fail, one on a missing module and one on a version conflict with an agent package. To run it locally against a slim image that includes `snowflake` and not `databricks`, such as the one in step 1:
 
 ```bash
-ci/slim_base/run.sh slim-agent:local
+ci/slim_base/run.sh slim-agent:<version>
 ```
 
 ### Testing with a local agent build
 
-By default, `generate_agent_image.py` pulls the public `montecarlodata/agent` image from DockerHub as the base. If you need to test against a local or unreleased version of the agent, you can build the [apollo-agent](https://github.com/monte-carlo-data/apollo-agent) image locally and use `--base-image` to point at it:
+By default, `generate_agent_image.py` pulls the public `montecarlodata/agent:<version>-generic` image from DockerHub as the base. That image is built from the Generic agent repository, [hermes-agent](https://github.com/monte-carlo-data/hermes-agent). To test against a local or unreleased version of it, build it locally and use `--base-image` to point at it:
 
 ```bash
-# Clone and build the agent locally
-git clone https://github.com/monte-carlo-data/apollo-agent.git
-cd apollo-agent
-docker build --target generic -t local-agent .
+# Clone and build the Generic agent locally (every integration, like the published image)
+git clone https://github.com/monte-carlo-data/hermes-agent.git ../hermes-agent
+docker build --platform linux/amd64 --target hermes-generic -t local-agent ../hermes-agent
 
 # Use the local build as the base for your custom image
-cd /path/to/custom-connector-setup
-python scripts/generate_agent_image.py --base-image local-agent
+python scripts/generate_agent_image.py --base-image local-agent --tag custom-agent:local
 ```
 
-This is useful for debugging agent-side behavior or verifying your connector works with in-development agent changes before they're published.
+A local build reports version `local`, build `0`: use it to build and check connector images, not to deploy. This is useful for debugging agent-side behavior or verifying your connector works with in-development agent changes before they're published.
