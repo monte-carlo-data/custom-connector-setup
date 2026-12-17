@@ -4,21 +4,23 @@
 version: 2.1
 
 parameters:
-  apollo_agent_sha:
+  hermes_agent_sha:
     type: string
-    # Commit of apollo-agent release v1.15.9 (the first with MCD_INTEGRATIONS), pinned by SHA
-    # because tags can move. Stand-in slim base until a slim Generic agent image exists.
-    default: 4e8d9fcd617070650424075d14634dd7ca99f2aa
+    # Commit of hermes-agent (the Generic agent) release v0.6.8, pinned by SHA because tags can
+    # move. CI builds its slim base with that release's scripts/build_slim_generic.sh, the way
+    # customers build a slim Generic agent image.
+    default: 21e4be910324c33c53cd447edb8d992ec1b2082f
   # The release's own version and build number, as its published image prints them
-  # (`docker run --rm --entrypoint python montecarlodata/agent:1.15.9-cloudrun
-  # apollo/agent/settings.py` prints `1.15.9,4339`). Move all three together: later releases
-  # reject a slim build without them.
-  apollo_agent_code_version:
+  # (`docker run --rm --platform linux/amd64 --entrypoint python
+  # montecarlodata/agent:0.6.8-generic hermes/agent/settings.py` prints `0.6.8,888`).
+  # Move all three together: the build script refuses a version that does not match the
+  # release tag at the pinned commit.
+  hermes_agent_version:
     type: string
-    default: "1.15.9"
-  apollo_agent_build_number:
+    default: "0.6.8"
+  hermes_agent_build_number:
     type: string
-    default: "4339"
+    default: "888"
 
 jobs:
   slim-base-connectors:
@@ -31,19 +33,22 @@ jobs:
           name: Unit tests for the generated Dockerfile
           command: python3 -m unittest discover -s ci -p 'check_*.py' -v
       - run:
-          name: Build a two-integration slim agent image
+          name: Build a two-integration slim Generic agent image
           command: |
-            git init -q /tmp/apollo-agent
-            git -C /tmp/apollo-agent fetch -q --depth 1 \
-              https://github.com/monte-carlo-data/apollo-agent.git << pipeline.parameters.apollo_agent_sha >>
-            git -C /tmp/apollo-agent checkout -q FETCH_HEAD
-            # apollo-agent's generic target has the same layout as the published Generic
-            # agent (agent virtualenv at $APP_HOME/$VENV_DIR, user mcdagent).
-            docker build --platform linux/amd64 --target generic \
-              --build-arg MCD_INTEGRATIONS=snowflake,postgres \
-              --build-arg code_version=<< pipeline.parameters.apollo_agent_code_version >> \
-              --build-arg build_number=<< pipeline.parameters.apollo_agent_build_number >> \
-              -t slim-agent:ci /tmp/apollo-agent
+            git init -q /tmp/hermes-agent
+            # The pinned commit and its release tag, so the build script reads the version from
+            # the tag; stop if the tag no longer points at the pinned commit.
+            git -C /tmp/hermes-agent fetch -q --depth 1 https://github.com/monte-carlo-data/hermes-agent.git \
+              << pipeline.parameters.hermes_agent_sha >> \
+              "refs/tags/v<< pipeline.parameters.hermes_agent_version >>:refs/tags/v<< pipeline.parameters.hermes_agent_version >>"
+            git -C /tmp/hermes-agent -c advice.detachedHead=false checkout -q << pipeline.parameters.hermes_agent_sha >>
+            test "$(git -C /tmp/hermes-agent rev-parse 'v<< pipeline.parameters.hermes_agent_version >>^{commit}')" \
+              = "<< pipeline.parameters.hermes_agent_sha >>"
+            /tmp/hermes-agent/scripts/build_slim_generic.sh \
+              --integrations snowflake,postgres --cloud none \
+              --version << pipeline.parameters.hermes_agent_version >> \
+              --build-number << pipeline.parameters.hermes_agent_build_number >> \
+              --tag slim-agent:ci
       - run:
           name: Build the sample connectors on it
           command: ci/slim_base/run.sh slim-agent:ci
