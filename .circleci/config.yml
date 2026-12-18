@@ -6,21 +6,21 @@ version: 2.1
 parameters:
   hermes_agent_sha:
     type: string
-    # Commit of hermes-agent (the Generic agent) release v0.6.8, pinned by SHA because tags can
+    # Commit of hermes-agent (the Generic agent) release v0.6.9, pinned by SHA because tags can
     # move. CI builds its slim base with that release's scripts/build_slim_generic.sh, the way
     # customers build a slim Generic agent image.
-    default: 21e4be910324c33c53cd447edb8d992ec1b2082f
+    default: 3fefce30411d167f1a68f19b01c0e3c2d166d285
   # The release's own version and build number, as its published image prints them
   # (`docker run --rm --platform linux/amd64 --entrypoint python
-  # montecarlodata/agent:0.6.8-generic hermes/agent/settings.py` prints `0.6.8,888`).
+  # montecarlodata/agent:0.6.9-generic hermes/agent/settings.py` prints `0.6.9,895`).
   # Move all three together. The job fails if the version's tag is not at the pinned commit;
   # nothing checks the build number against the release, so read it as above.
   hermes_agent_version:
     type: string
-    default: "0.6.8"
+    default: "0.6.9"
   hermes_agent_build_number:
     type: string
-    default: "888"
+    default: "895"
 
 jobs:
   slim-base-connectors:
