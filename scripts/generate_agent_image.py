@@ -321,8 +321,9 @@ def generate_dockerfile(
     # and its packages are invisible to the agent at run time.
     lines.append(
         f'RUN test -x {AGENT_PYTHON} || {{ echo "Base image has no agent virtualenv at '
-        f'$APP_HOME/$VENV_DIR; use a montecarlodata/agent generic image or one built '
-        f'from it." >&2; exit 1; }}'
+        f'$APP_HOME/$VENV_DIR; use a montecarlodata/agent generic image, a slim Generic '
+        f'agent image built with hermes-agent scripts/build_slim_generic.sh, or one built '
+        f'from either." >&2; exit 1; }}'
     )
     lines.append("")
 

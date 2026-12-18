@@ -228,5 +228,6 @@ Add a relaxing flag only if the user asks after the matching failure, and only t
   error other than `ModuleNotFoundError` (e.g. `KeyError` reading an env var at import) means the
   connector does work at import time; move it into a method.
 - "Base image has no agent virtualenv": `--base-image` points at an image that is not a
-  Monte Carlo agent image (or one built from it).
+  Monte Carlo agent image, a slim Generic agent image built with hermes-agent's
+  `scripts/build_slim_generic.sh`, or one built from either.
 - Missing artifacts: re-run the export step

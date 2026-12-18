@@ -6,8 +6,8 @@
 #   pin_conflict    fails: pins a package the agent ships to another version (constrained install)
 #
 # Usage: ci/slim_base/run.sh <base-image>
-# The base must include the snowflake integration and not databricks, e.g. an
-# apollo-agent image built with MCD_INTEGRATIONS=snowflake,postgres.
+# The base must include the snowflake integration and not databricks, e.g. a slim Generic
+# agent image built with hermes-agent's scripts/build_slim_generic.sh --integrations snowflake,postgres.
 set -euo pipefail
 
 BASE_IMAGE="${1:?usage: $0 <base-image>}"
